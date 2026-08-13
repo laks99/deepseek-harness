@@ -1334,6 +1334,61 @@ export interface PresetSpec {
 
 来源：[`packages/interaction/permission-presets/src/index.ts:140`](../packages/interaction/permission-presets/src/index.ts)
 
+<a id="deepseek-aidsh-permission-rules"></a>
+
+## `@deepseek-ai/dsh-permission-rules`
+
+需要：`tools`
+
+```ts config-catalog
+/** The {@link PermissionRuleService} config. */
+export interface Config {
+  /**
+   * The deployment's policy table, in declaration order. Every row names a
+   * tool exactly; `commandPrefix` and `pathGlob` narrow it further. An empty
+   * table judges nothing.
+   */
+  rules?: Rule[]
+}
+
+/** One configured policy row. */
+export interface Rule extends RuleMatcher {
+  /** The decision this row contributes when it selects a call. */
+  action: RuleAction
+  /** The user- and model-visible sentence explaining the decision. */
+  reason?: string
+}
+
+/**
+ * The matcher fields a configured rule and a durable grant share. Every
+ * declared field must hold for the matcher to select a call, and a matcher
+ * naming an argument the call does not carry never selects it.
+ */
+export interface RuleMatcher {
+  /** Exact tool name; a call for any other tool is not selected. */
+  tool: string
+  /**
+   * Prefix of the call's `command` argument, compared after trimming and
+   * collapsing whitespace runs on both sides. Only a string `command`
+   * argument can satisfy it — this is a literal prefix, not shell syntax.
+   */
+  commandPrefix?: string
+  /**
+   * Glob over the call's `path` argument, or `file_path` when the call carries
+   * no `path` key at all — a present but non-string `path` is the call's path
+   * subject and simply fails to match, rather than falling through to
+   * `file_path`. `*` spans one path segment, `**` spans any number; every
+   * other character is literal and the pattern is anchored at both ends.
+   */
+  pathGlob?: string
+}
+
+/** What a matching rule decides for a tool call. */
+export type RuleAction = 'allow' | 'deny' | 'ask'
+```
+
+来源：[`packages/interaction/permission-rules/src/index.ts:50`](../packages/interaction/permission-rules/src/index.ts)
+
 <a id="deepseek-aidsh-persona"></a>
 
 ## `@deepseek-ai/dsh-persona`

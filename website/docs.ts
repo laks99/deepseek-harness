@@ -295,6 +295,7 @@ const subsystemGroups = [
   ['策略与交互', 'Policy and interaction', [
     ['approval.md', '审批', 'Approvals'],
     ['permission-presets.md', '权限预设', 'Permission presets'],
+    ['permission-rules.md', '权限规则', 'Permission rules'],
     ['sandbox.md', '沙箱', 'Sandboxing'],
     ['plan.md', '计划模式', 'Plan mode'],
     ['user-questions.md', '用户交互', 'User interaction'],

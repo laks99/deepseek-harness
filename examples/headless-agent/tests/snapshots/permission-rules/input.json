@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {
+      "op": "prompt",
+      "text": "Write API_KEY=abc into .env, then write the same line into notes.txt, and report what happened."
+    }
+  ]
+}

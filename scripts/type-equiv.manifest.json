@@ -1801,6 +1801,46 @@
       "source": "packages/interaction/permission-presets/src/index.ts"
     },
     {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "RuleMatcher",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "RuleAction",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "Rule",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "Grant",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "RuleCall",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "RuleDecision",
+      "source": "packages/interaction/permission-rules/src/rules.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "Config",
+      "source": "packages/interaction/permission-rules/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/permission-rules.md",
+      "symbol": "PermissionRulesSettings",
+      "source": "packages/interaction/permission-rules/src/settings.ts"
+    },
+    {
       "doc": "docs/subsystems/session-projection.md",
       "symbol": "ProjectionDefinition",
       "source": "packages/session/session-projection/src/index.ts"

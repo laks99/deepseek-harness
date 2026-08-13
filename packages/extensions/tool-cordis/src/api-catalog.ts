@@ -945,6 +945,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'permissionRules',
+    summary: 'Owns the deployment\'s permission rules and the user\'s durable grants, and enforces both at `tools/pre-execute`.',
+    description: 'Owns the deployment\'s permission rules and the user\'s durable grants, and enforces both at `tools/pre-execute`. Two optional children ship over the same service: the `permission-rules` settings section (grants are stored only while a settings provider is composed) and the `/allow` command.',
+    methods: [
+      {
+        signature: 'evaluate(call: RuleCall): RuleDecision | undefined',
+        description: 'The effective decision for one call: the configured rules fold most restrictive first, then a stored grant may relax an `ask` — and only an `ask` — to `allow`. A configured `deny` is never reachable by a grant.',
+        parameters: [{ name: 'call', description: 'the tool call to judge.' }],
+        returns: 'the decision to enforce, or undefined when no rule selects the call.',
+      },
+      {
+        signature: 'async addGrant(grant: Grant): Promise<void>',
+        description: 'Record one durable grant. Storing a grant a user already holds changes nothing.',
+        parameters: [{ name: 'grant', description: 'the matcher to grant.' }],
+        throws: ['when no settings provider is composed, because a grant that survives only until the process exits is not the promise `/allow` makes.'],
+      },
+    ],
+  },
+  {
     key: 'planMode',
     summary: '`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the stable exit tool.',
     description: '`ctx.planMode`: owns logged plan state, applies and narrates selected state at step start, the `plan:policy` section, the `/plan` command, and the stable exit tool. UIs observe committed flips through `session/event`; there is no live mirror.',
@@ -3130,6 +3149,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GoalView extends GoalSnapshot {\n    readonly roundsStarted: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly activation: GoalActivation;\n}',
   },
   {
+    name: 'Grant',
+    declaration: 'export type Grant = RuleMatcher;',
+  },
+  {
     name: 'ImageAttachmentLimits',
     declaration: 'export interface ImageAttachmentLimits {\n    maxImageBytes: number;\n    maxImagesPerMessage: number;\n    maxMessageImageBytes: number;\n    maxImagePixels: number;\n    mediaTypes: readonly ImageMediaType[];\n}',
   },
@@ -3648,6 +3671,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RpcResult',
     declaration: 'export type RpcResult<T> = {\n    ok: true;\n    value: T;\n} | {\n    ok: false;\n    error: RpcError;\n};',
+  },
+  {
+    name: 'RuleAction',
+    declaration: 'export type RuleAction = \'allow\' | \'deny\' | \'ask\';',
+  },
+  {
+    name: 'RuleCall',
+    declaration: 'export interface RuleCall {\n    toolName: string;\n    args: JsonValue;\n}',
+  },
+  {
+    name: 'RuleDecision',
+    declaration: 'export interface RuleDecision {\n    action: RuleAction;\n    reason?: string;\n}',
+  },
+  {
+    name: 'RuleMatcher',
+    declaration: 'export interface RuleMatcher {\n    tool: string;\n    commandPrefix?: string;\n    pathGlob?: string;\n}',
   },
   {
     name: 'RunnerFailureRule',

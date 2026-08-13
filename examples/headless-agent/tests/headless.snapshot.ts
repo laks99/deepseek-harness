@@ -32,6 +32,8 @@ const ptyConfigPath = fileURLToPath(new URL('../pty.cordis.snapshot.yml', import
 const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
 const retryScenarioDir = join(snapshotsDir, 'provider-retry')
+const permissionRulesScenarioDir = join(snapshotsDir, 'permission-rules')
+const permissionRulesConfigPath = fileURLToPath(new URL('../permission-rules.cordis.snapshot.yml', import.meta.url))
 const retryConfigPath = fileURLToPath(new URL('../retry.cordis.snapshot.yml', import.meta.url))
 const compactionScenarioDir = join(snapshotsDir, 'compaction-recovery')
 const compactionSessionFixture = join(compactionScenarioDir, 'session.jsonl')
@@ -697,6 +699,57 @@ describe('headless stream-json snapshots', () => {
 
     expect(result.stderr).toBe('')
     const normalized = normalizeGoalStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('refuses a rule-denied write and lets the permitted one through', async () => {
+    const prompt = await scenarioPrompt(permissionRulesScenarioDir, 'permission-rules')
+    const streamExpected = join(permissionRulesScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'permission rules headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-permission-rules-',
+      binScript,
+      libBinScript: binScript,
+      configPath: permissionRulesConfigPath,
+      binArgs: [permissionRulesConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(permissionRulesScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(permissionRulesScenarioDir, 'replay.override.json'),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: (cwd) => { runCwd = cwd },
+      inspect: async (cwd) => {
+        // The denied call never reached the filesystem; the permitted one did.
+        await expect(readFile(join(cwd, '.env'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readFile(join(cwd, 'notes.txt'), 'utf8')).toBe('API_KEY=abc\n')
+
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        const denied = records.find((record) => {
+          if (record.type !== 'tool/result') return false
+          const message = (record.data as JsonObject | undefined)?.message as JsonObject | undefined
+          const source = message?.source as JsonObject | undefined
+          return source?.callId === 'call_write_env'
+        })
+        const deniedData = denied?.data as JsonObject | undefined
+        const deniedMessage = deniedData?.message as JsonObject | undefined
+        const deniedContent = deniedMessage?.content as JsonObject[] | undefined
+        expect(deniedContent?.[0]?.isError).toBe(true)
+        // The refusal the model reads is the matched rule's own reason, durably
+        // logged in the result block rather than reconstructed at render time.
+        const deniedBlocks = deniedContent?.[0]?.content as JsonObject[] | undefined
+        expect(deniedBlocks?.[0]?.text)
+          .toBe('Error: writing environment files is refused in this deployment')
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(streamExpected, normalized)
     expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
