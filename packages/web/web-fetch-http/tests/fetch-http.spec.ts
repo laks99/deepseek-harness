@@ -1,6 +1,9 @@
+import type { Mock } from 'vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { AddressInfo } from 'node:net'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import type { LookupAddress } from 'node:dns'
 import { Context } from '@deepseek-ai/cordis'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
@@ -8,6 +11,23 @@ import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
 import * as fetchPlugin from '@deepseek-ai/dsh-web-fetch-http'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from '../src/policy.ts'
 
+vi.mock('node:dns/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:dns/promises')>()
+  return { ...actual, lookup: vi.fn(actual.lookup) }
+})
+
+/**
+ * `dns.promises.lookup` is overloaded; `vi.mocked()` collapses it to its
+ * single-address signature, so `mockResolvedValueOnce` would only accept one
+ * `LookupAddress`. This re-types the mock to the `{ all: true }` overload
+ * the provider actually calls.
+ */
+type LookupAllFn = (hostname: string, options: { all: true; order: 'verbatim' }) => Promise<LookupAddress[]>
+const mockedLookup = vi.mocked(dnsLookup) as unknown as Mock<LookupAllFn>
+
+// The shared server is a real loopback listener, so every test not focused on
+// the private-network guard itself needs it pre-approved; the guard's own
+// describe block below overrides this per test to exercise the real default.
 const limits: HttpFetchLimits = {
   maxUrlLength: 2048,
   maxResponseBytes: 5_000_000,
@@ -15,6 +35,7 @@ const limits: HttpFetchLimits = {
   timeoutMs: 5_000,
   maxRedirects: 5,
   userAgent: 'test-agent/1.0',
+  allowPrivateNetwork: true,
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
@@ -24,6 +45,9 @@ let base: string
 let handler: Handler
 
 beforeEach(async () => {
+  // dnsLookup call-count/called-with assertions below must not depend on
+  // execution order or on how many earlier tests happened to resolve a hostname.
+  mockedLookup.mockClear()
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('default') }
   server = createServer((req, res) => { handler(req, res) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -38,6 +62,20 @@ afterEach(async () => {
 
 function provider(overrides: Partial<HttpFetchLimits> = {}): HttpFetchProvider {
   return new HttpFetchProvider({ ...limits, ...overrides })
+}
+
+/** A fake Response whose body.cancel is observable. */
+type FakeInit = { status: number; headers: Record<string, string>; location?: string }
+function fakeResponse(init: FakeInit): { response: Response; cancelled: () => boolean } {
+  let cancelled = false
+  const headers = new Headers(init.headers)
+  if (init.location !== undefined) headers.set('location', init.location)
+  const response = {
+    status: init.status,
+    headers,
+    body: { cancel: () => { cancelled = true; return Promise.resolve() } },
+  } as unknown as Response
+  return { response, cancelled: () => cancelled }
 }
 
 describe('policy helpers', () => {
@@ -273,6 +311,74 @@ describe('HttpFetchProvider redirects', () => {
   })
 })
 
+describe('HttpFetchProvider private-network guard', () => {
+  it('refuses a private-network target by default', async () => {
+    await expect(provider({ allowPrivateNetwork: false }).fetch({ url: base }))
+      .rejects.toThrow(expect.objectContaining({ code: 'PRIVATE_NETWORK_BLOCKED' }))
+  })
+
+  it('names the blocked host and the allowPrivateNetwork config gate in the refusal message', async () => {
+    await expect(provider({ allowPrivateNetwork: false }).fetch({ url: base }))
+      .rejects.toThrow(/127\.0\.0\.1.*allowPrivateNetwork/)
+  })
+
+  it('allows a private-network target when allowPrivateNetwork is true', async () => {
+    handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('reached') }
+    const result = await provider({ allowPrivateNetwork: true }).fetch({ url: base })
+    expect(result.statusCode).toBe(200)
+    expect(result.body.content).toBe('reached')
+  })
+
+  it('connects to the validated address even though the hostname itself cannot resolve, proving the connection is pinned rather than re-resolved', async () => {
+    // ".invalid" is reserved (RFC 2606) and never resolves via the real
+    // resolver, so this fetch can only reach the live loopback server below
+    // if the socket actually connects to the mocked/validated address rather
+    // than the connector re-resolving "not-a-real-host.invalid" itself. That
+    // is the exact anti-TOCTOU property pinnedDispatcher/pinnedLookup exist
+    // to guarantee: this is the automated counterpart of the manual smoke
+    // check used to design that mechanism.
+    handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('pinned') }
+    const { port } = server.address() as AddressInfo
+    mockedLookup.mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+    const result = await provider({ allowPrivateNetwork: true }).fetch({ url: `http://not-a-real-host.invalid:${port}/` })
+    expect(result.statusCode).toBe(200)
+    expect(result.body.content).toBe('pinned')
+  })
+
+  it('re-validates each redirect hop, blocking a later hop whose resolution turns private', async () => {
+    // Same-origin redirects keep an identical hostname, so the only way a
+    // later hop can classify differently from the first is a DNS answer that
+    // changes between hops (the exact rebinding scenario per-hop
+    // re-validation defends against). The first hop's resolution is mocked to
+    // a public address so it is allowed, and its response is faked (matching
+    // "HttpFetchProvider body cancellation on error paths" above) so nothing
+    // dials out to that address for real; the second hop resolves to a
+    // loopback address and must be refused before any request for it is sent.
+    mockedLookup
+      .mockResolvedValueOnce([{ address: '203.0.113.10', family: 4 }])
+      .mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+    const { response } = fakeResponse({ status: 302, headers: {}, location: '/next' })
+    const fetchMock = vi.fn(async () => response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(provider({ allowPrivateNetwork: false }).fetch({ url: 'http://revalidate.test/start' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'PRIVATE_NETWORK_BLOCKED' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(dnsLookup).toHaveBeenCalledTimes(2)
+  })
+
+  it('honors the provider timeout even when DNS resolution itself hangs', async () => {
+    // dns.lookup has no native abort support; the guard races it against the
+    // provider's own deadline signal by hand (see private-network.ts's
+    // resolvePublicAddress). Without that race, this fetch would hang for as
+    // long as the (here, permanently pending) DNS lookup takes rather than
+    // failing at the configured budget.
+    mockedLookup.mockImplementationOnce(() => new Promise(() => {}))
+    await expect(provider({ timeoutMs: 50, allowPrivateNetwork: true }).fetch({ url: 'http://dns-hangs.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_FETCH_TIMEOUT' }))
+  })
+})
+
 describe('HttpFetchProvider invalid URLs and abort', () => {
   it('rejects a non-http scheme before any network access', async () => {
     await expect(provider().fetch({ url: 'ftp://example.com' }))
@@ -328,20 +434,6 @@ describe('HttpFetchProvider invalid URLs and abort', () => {
 })
 
 describe('HttpFetchProvider body cancellation on error paths', () => {
-  /** A fake Response whose body.cancel is observable. */
-  type FakeInit = { status: number; headers: Record<string, string>; location?: string }
-  function fakeResponse(init: FakeInit): { response: Response; cancelled: () => boolean } {
-    let cancelled = false
-    const headers = new Headers(init.headers)
-    if (init.location !== undefined) headers.set('location', init.location)
-    const response = {
-      status: init.status,
-      headers,
-      body: { cancel: () => { cancelled = true; return Promise.resolve() } },
-    } as unknown as Response
-    return { response, cancelled: () => cancelled }
-  }
-
   it('cancels the body when a cross-origin redirect is blocked', async () => {
     const { response, cancelled } = fakeResponse({ status: 302, headers: {}, location: 'https://elsewhere.test/' })
     vi.stubGlobal('fetch', vi.fn(async () => response))
@@ -371,12 +463,20 @@ describe('web-fetch-http plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, {})
+    const fiber = await ctx.plugin(fetchPlugin, { allowPrivateNetwork: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' }))
+  })
+
+  it('defaults allowPrivateNetwork to false, blocking a loopback target with no explicit config', async () => {
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
+    await ctx.plugin(fetchPlugin, {})
+    await expect(ctx.web.fetch({ url: `${base}/` }))
+      .rejects.toThrow(expect.objectContaining({ code: 'PRIVATE_NETWORK_BLOCKED' }))
   })
 
   it('has no default export (namespace plugin export shape)', () => {
@@ -421,7 +521,7 @@ describe('web-fetch-http plugin registration', () => {
   it('accepts maxRedirects: 0 (follow no redirects) as valid config', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0 })
+    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0, allowPrivateNetwork: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()

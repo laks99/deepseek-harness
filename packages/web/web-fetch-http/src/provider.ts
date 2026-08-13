@@ -1,17 +1,18 @@
 /**
- * Safe HTTP(S) retrieval for `ctx.web`: validates URLs, follows only same-origin redirects,
+ * Safe HTTP(S) retrieval for `ctx.web`: validates URLs, resolves each hop's hostname and
+ * refuses a private-network target before connecting, follows only same-origin redirects,
  * enforces time and size limits, classifies and decodes text, and leaves presentation to
  * `@deepseek-ai/dsh-tool-web`. Requests carry no browser cookies or ambient credentials.
- *
- * Private-network and SSRF protection is not implemented; do not enable this provider where
- * it can reach sensitive internal targets.
  * @module @deepseek-ai/dsh-web-fetch-http/provider
  */
 
+import type { Dispatcher } from 'undici'
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
+import { pinnedDispatcher, resolvePublicAddress } from './private-network.ts'
+import type { ResolvedAddresses } from './private-network.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
 export interface HttpFetchLimits {
@@ -27,7 +28,17 @@ export interface HttpFetchLimits {
   maxRedirects: number
   /** `User-Agent` header sent on every request. */
   userAgent: string
+  /** When false, refuse a fetch target that resolves to a private-network address. */
+  allowPrivateNetwork: boolean
 }
+
+/**
+ * Node's global `fetch` is undici's fetch; `dispatcher` is undici's documented
+ * non-standard `RequestInit` extension used to pin the connection, absent
+ * from the standard `RequestInit` type this package's tsconfig resolves
+ * against (no `dom` lib).
+ */
+type FetchInit = RequestInit & { dispatcher?: Dispatcher }
 
 /** Stable id this provider registers under. */
 export const LOCAL_FETCH_PROVIDER_ID = 'http'
@@ -52,62 +63,84 @@ export class HttpFetchProvider implements WebFetchProvider {
     return await this.followAndRead(request.url, d.signal)
   }
 
-  /** Follow same-origin redirects up to the hop cap, then read the final response. */
+  /**
+   * Follow same-origin redirects up to the hop cap, then read the final response. Every
+   * hop — the initial request and each redirect target — resolves and validates its
+   * hostname fresh, then connects pinned to exactly that validated address: a DNS answer
+   * that changes between hops cannot route a later hop anywhere the check already refused.
+   */
   private async followAndRead(initialUrl: string, signal: AbortSignal): Promise<WebFetchResult> {
     let currentUrl = validateFetchUrl(initialUrl, this.limits.maxUrlLength)
     let redirectsFollowed = 0
 
     for (;;) {
-      const response = await this.requestOnce(currentUrl, signal)
-
-      if (isRedirectStatus(response.status)) {
-        // Enforce the redirect budget before resolving or validating the next hop.
-        if (redirectsFollowed >= this.limits.maxRedirects) {
-          await response.body?.cancel()
-          throw new WebError(`exceeded the maximum of ${this.limits.maxRedirects} redirects`, 'WEB_REDIRECT_BLOCKED')
-        }
-        const location = response.headers.get('location')
-        if (location === null) {
-          // A redirect status with no Location is not a usable resource. Cancel
-          // the (possibly streaming) body before throwing so no socket leaks.
-          await response.body?.cancel()
-          throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, 'WEB_PROVIDER_ERROR')
-        }
-        const target = resolveRedirect(location, currentUrl)
-        // Re-validate the target against the same transport hygiene a direct request gets: a
-        // redirect must not be a back door to a credentialed, non-http(s), or over-long URL
-        // that validateFetchUrl would reject.
-        let validatedTarget: URL
-        try {
-          validatedTarget = validateFetchUrl(target.toString(), this.limits.maxUrlLength)
-          if (!isSameOrigin(validatedTarget, currentUrl)) {
-            throw new WebError(
-              `cross-origin redirect to ${validatedTarget.origin} is not followed automatically; retry against that URL directly`,
-              'WEB_REDIRECT_BLOCKED',
-            )
-          }
-        } catch (error: unknown) {
-          await response.body?.cancel()
-          throw error
-        }
-        await response.body?.cancel()
-        currentUrl = validatedTarget
-        redirectsFollowed++
-        continue
+      // dns.lookup has no native abort support: a signal that fires while resolution is
+      // outstanding rejects with its own reason (not a WebError), so it is classified here
+      // exactly like a fetch-phase abort/timeout rather than surfacing as WEB_PROVIDER_ERROR.
+      let resolved: ResolvedAddresses
+      try {
+        resolved = await resolvePublicAddress(currentUrl.hostname, { allowPrivateNetwork: this.limits.allowPrivateNetwork }, signal)
+      } catch (error: unknown) {
+        throw error instanceof WebError ? error : translateAbortOrNetwork(error, signal)
       }
+      const dispatcher = pinnedDispatcher(resolved)
+      try {
+        const response = await this.requestOnce(currentUrl, signal, dispatcher)
 
-      return await this.readBody(response, currentUrl, signal)
+        if (isRedirectStatus(response.status)) {
+          // Enforce the redirect budget before resolving or validating the next hop.
+          if (redirectsFollowed >= this.limits.maxRedirects) {
+            await response.body?.cancel()
+            throw new WebError(`exceeded the maximum of ${this.limits.maxRedirects} redirects`, 'WEB_REDIRECT_BLOCKED')
+          }
+          const location = response.headers.get('location')
+          if (location === null) {
+            // A redirect status with no Location is not a usable resource. Cancel
+            // the (possibly streaming) body before throwing so no socket leaks.
+            await response.body?.cancel()
+            throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, 'WEB_PROVIDER_ERROR')
+          }
+          const target = resolveRedirect(location, currentUrl)
+          // Re-validate the target against the same transport hygiene a direct request gets: a
+          // redirect must not be a back door to a credentialed, non-http(s), or over-long URL
+          // that validateFetchUrl would reject.
+          let validatedTarget: URL
+          try {
+            validatedTarget = validateFetchUrl(target.toString(), this.limits.maxUrlLength)
+            if (!isSameOrigin(validatedTarget, currentUrl)) {
+              throw new WebError(
+                `cross-origin redirect to ${validatedTarget.origin} is not followed automatically; retry against that URL directly`,
+                'WEB_REDIRECT_BLOCKED',
+              )
+            }
+          } catch (error: unknown) {
+            await response.body?.cancel()
+            throw error
+          }
+          await response.body?.cancel()
+          currentUrl = validatedTarget
+          redirectsFollowed++
+          continue
+        }
+
+        return await this.readBody(response, currentUrl, signal)
+      } finally {
+        /* v8 ignore next -- close() on an unopened/errored dispatcher never rejects; best-effort, matches reader.cancel() below. */
+        await dispatcher.close().catch(() => {})
+      }
     }
   }
 
-  private async requestOnce(url: URL, signal: AbortSignal): Promise<Response> {
+  private async requestOnce(url: URL, signal: AbortSignal, dispatcher: Dispatcher): Promise<Response> {
     try {
-      return await fetch(url, {
+      const init: FetchInit = {
         method: 'GET',
         redirect: 'manual',
         headers: { 'user-agent': this.limits.userAgent, 'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8' },
         signal,
-      })
+        dispatcher,
+      }
+      return await fetch(url, init)
     } catch (error: unknown) {
       throw translateAbortOrNetwork(error, signal)
     }

@@ -2910,6 +2910,12 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * When false (default), refuse a fetch target that resolves to a private, loopback,
+   * link-local, CGNAT, unique-local, or multicast address. Set true only for a deployment
+   * that intentionally targets internal services.
+   */
+  allowPrivateNetwork?: boolean
 }
 ```
 
