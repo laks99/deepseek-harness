@@ -320,6 +320,33 @@ export interface Config {
 
 来源：[`packages/core/agent-tool-presentation/src/index.ts:38`](../packages/core/agent-tool-presentation/src/index.ts)
 
+<a id="deepseek-aidsh-approval-auto"></a>
+
+## `@deepseek-ai/dsh-approval-auto`
+
+需要：`tools`
+
+```ts config-catalog
+/** Deployment policy for the automatic approval judge. */
+export interface Config {
+  /**
+   * Whether escalations are reviewed. Default `false`: auto mode is opt-in,
+   * because it converts decisions a human would otherwise make.
+   */
+  enabled?: boolean
+  /** Explicit review provider route; must be paired with `model`. */
+  provider?: string
+  /** Explicit review model id; must be paired with `provider`. */
+  model?: string
+  /** Output-token cap for one review reply (default 512). */
+  maxOutputTokens?: number
+  /** End-to-end deadline for one review request in milliseconds (default 20000). */
+  timeoutMs?: number
+}
+```
+
+来源：[`packages/interaction/approval-auto/src/index.ts:83`](../packages/interaction/approval-auto/src/index.ts)
+
 <a id="deepseek-aidsh-attachment-local"></a>
 
 ## `@deepseek-ai/dsh-attachment-local`

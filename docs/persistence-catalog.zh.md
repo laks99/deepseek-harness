@@ -92,7 +92,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:343`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:404`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:343`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:421`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -163,6 +163,28 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 类型：[CallId](subsystems/core.md)
 
 来源：[`packages/interaction/user-approval/src/index.ts:44`](../packages/interaction/user-approval/src/index.ts)
+
+<a id="approvalauto-review--log-only"></a>
+
+#### `approval/auto-review` — log-only
+
+```ts persistence-catalog
+/**
+ * A pending permission escalation was reviewed by the automatic judge —
+ * log-only audit (like `approval/asked`; NOT a surface event, carries no
+ * `surfaceOp`), appended exactly once per reviewed call and marked
+ * ignorable because losing it cannot change how the rest of the log
+ * reconstructs. `verdict` is what the review resolved: `allow` ran the
+ * call, `deny` refused it with `reason`, and `defer` escalated to the human
+ * with the original ask intact. A review that failed, timed out, or replied
+ * outside the required form is also recorded as `defer`, with `reason`
+ * naming the cause. `provider` and `model` are the route the review used,
+ * which is the session's own route unless the deployment configured one.
+ */
+'approval/auto-review': ApprovalAutoReviewEventData
+```
+
+来源：[`packages/interaction/approval-auto/src/index.ts:78`](../packages/interaction/approval-auto/src/index.ts)
 
 <a id="approvaldecided--log-only"></a>
 

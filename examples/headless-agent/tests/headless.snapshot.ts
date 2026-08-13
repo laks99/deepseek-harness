@@ -34,6 +34,8 @@ const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', impo
 const retryScenarioDir = join(snapshotsDir, 'provider-retry')
 const permissionRulesScenarioDir = join(snapshotsDir, 'permission-rules')
 const permissionRulesConfigPath = fileURLToPath(new URL('../permission-rules.cordis.snapshot.yml', import.meta.url))
+const approvalAutoScenarioDir = join(snapshotsDir, 'approval-auto')
+const approvalAutoConfigPath = fileURLToPath(new URL('../approval-auto.cordis.snapshot.yml', import.meta.url))
 const retryConfigPath = fileURLToPath(new URL('../retry.cordis.snapshot.yml', import.meta.url))
 const compactionScenarioDir = join(snapshotsDir, 'compaction-recovery')
 const compactionSessionFixture = join(compactionScenarioDir, 'session.jsonl')
@@ -745,6 +747,62 @@ describe('headless stream-json snapshots', () => {
         const deniedBlocks = deniedContent?.[0]?.content as JsonObject[] | undefined
         expect(deniedBlocks?.[0]?.text)
           .toBe('Error: writing environment files is refused in this deployment')
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('lets the automatic review resolve one escalation and refuse the other', async () => {
+    const prompt = await scenarioPrompt(approvalAutoScenarioDir, 'approval-auto')
+    const streamExpected = join(approvalAutoScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'approval auto headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-approval-auto-',
+      binScript,
+      libBinScript: binScript,
+      configPath: approvalAutoConfigPath,
+      binArgs: [approvalAutoConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(approvalAutoScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(approvalAutoScenarioDir, 'replay.override.json'),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: (cwd) => { runCwd = cwd },
+      inspect: async (cwd) => {
+        // The reviewed-allow write reached the filesystem; the reviewed-deny one did not.
+        expect(await readFile(join(cwd, 'notes.txt'), 'utf8')).toBe('build ok\n')
+        await expect(readFile(join(cwd, '.env'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        // One audit record per reviewed call, in call order, each marked
+        // ignorable because losing it cannot change how the log reconstructs.
+        const audit = records.filter(record => record.type === 'approval/auto-review')
+        expect(audit.map(record => (record.data as JsonObject).verdict)).toEqual(['allow', 'deny'])
+        expect(audit.map(record => record.ignorable)).toEqual([true, true])
+        expect((audit[1]?.data as JsonObject).reason)
+          .toBe('writing a credentials file is not a routine edit')
+
+        // The refusal the model reads is the judge's own reason, not the rule's
+        // escalation text: the review resolved the ask rather than passing it on.
+        const denied = records.find((record) => {
+          if (record.type !== 'tool/result') return false
+          const message = (record.data as JsonObject | undefined)?.message as JsonObject | undefined
+          return (message?.source as JsonObject | undefined)?.callId === 'call_write_env'
+        })
+        const deniedMessage = (denied?.data as JsonObject | undefined)?.message as JsonObject | undefined
+        const deniedContent = deniedMessage?.content as JsonObject[] | undefined
+        expect(deniedContent?.[0]?.isError).toBe(true)
+        const deniedBlocks = deniedContent?.[0]?.content as JsonObject[] | undefined
+        expect(deniedBlocks?.[0]?.text).toBe('Error: writing a credentials file is not a routine edit')
       },
     })
 

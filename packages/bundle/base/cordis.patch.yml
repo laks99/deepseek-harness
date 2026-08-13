@@ -204,6 +204,17 @@
             sandbox: danger-full-access
             approval: never
 
+    # Auto mode: an opt-in LLM review of a pending escalation. Shipped disabled,
+    # so it registers no listener at all until a deployment sets `enabled: true`.
+    #
+    # ORDERING CONSTRAINT — this row MUST stay above `permission-rules`. The
+    # judge delegates through `next()` and reviews whatever came back, and
+    # `tools/pre-execute` listeners run in registration order, so the judge only
+    # sees the rules' `ask` while it registers FIRST. Moving it below leaves the
+    # rules' escalations unreviewed.
+    - id: approval-auto
+      name: '@deepseek-ai/dsh-approval-auto'
+
     # Standing per-call policy over the preset above. Shipped with an empty
     # rule table: it judges nothing until a deployment or the user's profile
     # patch declares rows, and `/allow` grants only ever relax its own `ask`.
