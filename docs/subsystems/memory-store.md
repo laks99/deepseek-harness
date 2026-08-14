@@ -127,11 +127,23 @@ The per-note byte cap is deliberately not the seam's: an implementation configur
 
 ## Consumers
 
-[dsh-tool-memory](../../packages/memory/tool-memory) is the only Consumer: the model-facing `memory` tool with `read`, `write`, and `list` commands. The tool and its `tool:memory` prompt section both register under `ctx.inject(['memoryStore'], …)`, so a composition without a backend gets neither — a permanently refusing tool would spend catalog tokens saying so, and a prompt telling the model to keep an index it cannot write would be worse than silence.
+Two Consumers ship, and a deployment mounts them independently: an agent may keep notes without loading them into every request, or load an index maintained by other means.
+
+[dsh-tool-memory](../../packages/memory/tool-memory) is the writing Consumer: the model-facing `memory` tool with `read`, `write`, and `list` commands. The tool and its `tool:memory` prompt section both register under `ctx.inject(['memoryStore'], …)`, so a composition without a backend gets neither — a permanently refusing tool would spend catalog tokens saying so, and a prompt telling the model to keep an index it cannot write would be worse than silence.
 
 The tool resolves the workspace from `agent.session.header.cwd`, falling back to the process directory. A `write` requires an owning agent session because it must be logged where it happened; `read` and `list` log nothing and do not.
 
-Nothing loads memory into a request on its own. The seam stores notes and names the index; the Consumer that injects that index into a model request ships separately, and until it does, memory reaches the model only when the model reads it.
+## Loading the index
+
+[dsh-memory-context](../../packages/memory/memory-context) is the loading Consumer, and it is what makes a note reach a later session without the model asking. The first entering `agent/pre-step` batch of a session carries `MEMORY.md` as one durable user-role message inside a plugin-owned `<system-reminder>` frame, folded in right after the claimed prompt. It registers under the same optional injection, so without a backend it is inert.
+
+After that first message, another enters only when the stored content differs from what the session can still see. The comparison is between the SHA-256 digest the visible message's typed `memory-context` source carries — the seam's own hash over the same UTF-8 bytes `memory/written` records — and the digest of the content the store answers with, so model-visible text needs no hidden marker and a resumed session recovers its state from its own log. Three things produce a further message: a write in this session, compaction shadowing the message, and a resumed session finding content edited while it was closed.
+
+The update trigger is the seam's own `memory/written` record rather than a tool result: the record exists only after a write succeeded, it is appended to the log of the session that made it — so a matching name is already the right workspace — and a Code Mode sub-dispatch produces it too. There is no watcher, so a write from another session in the same workspace becomes visible at this session's next read, normally its next start.
+
+`maxBytes` (default 16 KiB) bounds the COMPLETE message, frame and notice included, and is refused at load below the smallest message the renderer can emit, because a budget no content fits in is a permanently inert deployment. Content above it is truncated at a line boundary and the message says which byte counts were involved; the source's digest still identifies the complete content, so a later session that reads the same file back is not told the truncated prefix is new. Because memory is model-written text framed by the harness, a literal `</system-reminder>` in the content is escaped and the code fence is one backtick longer than the longest backtick run inside it.
+
+The package's invariant companion asserts what this Consumer owns: within one session's log, two consecutive memory messages carrying one digest while the earlier is still on the surface means a session paid for the same bytes twice, and a message may carry at most the bytes the `memory/written` record under its digest stored.
 
 ## The local provider
 

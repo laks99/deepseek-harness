@@ -1277,6 +1277,27 @@ export interface ReconnectConfig {
 
 Source: [`packages/mcp/mcp-client/src/index.ts:98`](../packages/mcp/mcp-client/src/index.ts)
 
+<a id="deepseek-aidsh-memory-context"></a>
+
+## `@deepseek-ai/dsh-memory-context`
+
+Requires: `agents`
+
+```ts config-catalog
+/** Memory injection configuration. */
+export interface Config {
+  /**
+   * UTF-8 byte cap on the COMPLETE injected message, frame and notice
+   * included. Content above it is truncated at a line boundary and the message
+   * says so; a budget below {@link MIN_MEMORY_CONTEXT_MAX_BYTES} — the smallest
+   * message the renderer can emit — is refused at load.
+   */
+  maxBytes: number
+}
+```
+
+Source: [`packages/memory/memory-context/src/index.ts:38`](../packages/memory/memory-context/src/index.ts)
+
 <a id="deepseek-aidsh-memory-local"></a>
 
 ## `@deepseek-ai/dsh-memory-local`

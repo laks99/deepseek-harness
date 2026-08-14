@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 The model-facing **`memory` tool**: the reading and writing Consumer of the [`@deepseek-ai/dsh-memory`](../memory) seam. One call reads, replaces, or lists the notes `ctx.memoryStore` keeps for the session's workspace, and every successful write appends the seam's `memory/written` record.
 
-The tool owns no storage and decides nothing about what a later session loads. A Service Provider decides where the notes live ([`@deepseek-ai/dsh-memory-local`](../memory-local) is the first), and whichever Consumer puts the index into a model request owns that.
+The tool owns no storage and decides nothing about what a later session loads. A Service Provider decides where the notes live ([`@deepseek-ai/dsh-memory-local`](../memory-local) is the first), and [`@deepseek-ai/dsh-memory-context`](../memory-context) is what puts the index into a model request.
 
 ## Commands
 
@@ -84,7 +84,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 ## Known Limitations and Deferred Work
 
-- **Nothing loads memory on its own** — the model only sees a note it explicitly reads. A deployment that wants `MEMORY.md` in every request needs the Consumer that injects it, which ships separately; until then the prompt section asks the model to maintain an index nothing reads automatically.
+- **This tool loads nothing on its own** — the model sees only a note it explicitly reads. A deployment that wants `MEMORY.md` in every request mounts [`@deepseek-ai/dsh-memory-context`](../memory-context) beside this tool; without it, the prompt section asks the model to maintain an index nothing reads automatically.
 - **No delete or rename** — a note the model no longer wants can only be retracted by writing `text: ""` over it, which is accepted and stores an empty file; the note keeps its name and its listing row at 0 bytes, and no command removes it.
 - **No append** — recording one new fact rewrites the whole note, so the model pays the full note in call tokens for every update.
 - **Two concurrent writers keep only the later note** — the backend's writer lock orders them; it does not merge them, and this tool has no read-modify-write pair to protect.

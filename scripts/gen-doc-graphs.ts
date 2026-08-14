@@ -111,7 +111,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Per-workspace durable memory',
     mode: 'seam',
     implementations: ['memory-local'],
-    consumers: ['tool-memory'],
+    consumers: ['tool-memory', 'memory-context'],
     note: 'Keeps one workspace\'s notes so a later session starts knowing what an earlier one learned; the seam owns the naming rules and the log event, while a backend owns where notes live.',
   },
   {

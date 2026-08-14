@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_memory_update", "name": "memory", "argumentsDelta": "{\"command\":\"write\",\"name\":\"MEMORY.md\",\"text\":\"# Project memory\\n\\n- Tests run with `pnpm run test:coverage`.\\n- Reviews run through `gh pr view`.\\n\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_memory_update", "name": "memory", "arguments": "{\"command\":\"write\",\"name\":\"MEMORY.md\",\"text\":\"# Project memory\\n\\n- Tests run with `pnpm run test:coverage`.\\n- Reviews run through `gh pr view`.\\n\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 41, "outputTokens": 18 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "I already knew tests run with pnpm run test:coverage, and I have added the review command." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "I already knew tests run with pnpm run test:coverage, and I have added the review command." } },
+      { "type": "usage", "usage": { "inputTokens": 63, "outputTokens": 19 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

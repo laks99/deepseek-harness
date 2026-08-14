@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {
+      "op": "prompt",
+      "text": "What do you already know about this project, and add that reviews run through `gh pr view`."
+    }
+  ]
+}

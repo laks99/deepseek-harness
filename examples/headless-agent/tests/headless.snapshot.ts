@@ -15,6 +15,7 @@ import {
   type NormalizeContext,
 } from '@deepseek-ai/dsh-acp-snapshot'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { workspaceMemoryDir, writeMemoryFile } from '@deepseek-ai/dsh-memory-local'
 import {
   decompressZstdFrame,
   scanZstdFrames,
@@ -34,6 +35,8 @@ const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
 const memoryScenarioDir = join(snapshotsDir, 'memory-tool')
 const memoryConfigPath = fileURLToPath(new URL('../memory.cordis.snapshot.yml', import.meta.url))
+const memoryContextScenarioDir = join(snapshotsDir, 'memory-context')
+const memoryContextConfigPath = fileURLToPath(new URL('../memory-context.cordis.snapshot.yml', import.meta.url))
 const retryScenarioDir = join(snapshotsDir, 'provider-retry')
 const retryConfigPath = fileURLToPath(new URL('../retry.cordis.snapshot.yml', import.meta.url))
 const compactionScenarioDir = join(snapshotsDir, 'compaction-recovery')
@@ -754,6 +757,79 @@ describe('headless stream-json snapshots', () => {
         expect(savedContent?.[0]?.isError).toBe(false)
         const savedBlocks = savedContent?.[0]?.content as JsonObject[] | undefined
         expect(savedBlocks?.[0]?.text).toBe('Memory MEMORY.md saved (61 bytes).')
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('starts a session already holding the note stored in its workspace', async () => {
+    const prompt = await scenarioPrompt(memoryContextScenarioDir, 'memory-context')
+    const streamExpected = join(memoryContextScenarioDir, 'stream-json.expected.jsonl')
+    // What an earlier session in this workspace left behind, seeded through the
+    // real backend helpers so the layout under test is the one the shipped store
+    // writes. This scenario proves the loading half; two real sessions sharing
+    // one workspace are covered by the agent-loop test in
+    // packages/memory/memory-context/tests/memory-context.spec.ts, because
+    // runLoaderSmoke mints a fresh cwd per run.
+    const inherited = '# Project memory\n\n- Tests run with `pnpm run test:coverage`.\n'
+    const updated = `${inherited}- Reviews run through \`gh pr view\`.\n`
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'memory context headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-memory-context-',
+      binScript,
+      libBinScript: binScript,
+      configPath: memoryContextConfigPath,
+      binArgs: [memoryContextConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(memoryContextScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(memoryContextScenarioDir, 'replay.override.json'),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        runCwd = cwd
+        await writeMemoryFile(workspaceMemoryDir(join(cwd, '.dsh', 'memory'), cwd), 'MEMORY.md', inherited, 65_536)
+      },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        const injected = records.filter((record) => {
+          if (record.type !== 'user/message') return false
+          return ((record.data as JsonObject | undefined)?.source as JsonObject | undefined)?.kind === 'memory-context'
+        })
+
+        // Two messages, and no third: the inherited note enters the first
+        // request, the write the model made supersedes it, and nothing repeats
+        // content the session can already see.
+        expect(injected).toHaveLength(2)
+        const first = (injected[0]?.data as JsonObject | undefined) ?? {}
+        const second = (injected[1]?.data as JsonObject | undefined) ?? {}
+        expect(first.source).toEqual({
+          kind: 'memory-context',
+          form: 'instructions',
+          digest: createHash('sha256').update(inherited, 'utf8').digest('hex'),
+          bytes: Buffer.byteLength(inherited, 'utf8'),
+          baseline: true,
+        })
+        expect(second.source).toEqual({
+          kind: 'memory-context',
+          form: 'instructions',
+          digest: createHash('sha256').update(updated, 'utf8').digest('hex'),
+          bytes: Buffer.byteLength(updated, 'utf8'),
+        })
+        expect(JSON.stringify(first.content)).toContain('Persistent memory for this workspace')
+        expect(JSON.stringify(second.content)).toContain('Updated memory:')
+
+        // The note the model wrote is what a later session would inherit.
+        const workspaceDigest = createHash('sha256').update(await realpath(cwd), 'utf8').digest('hex')
+        expect(await readFile(join(cwd, '.dsh', 'memory', workspaceDigest, 'MEMORY.md'), 'utf8')).toBe(updated)
       },
     })
 

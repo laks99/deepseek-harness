@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/memory-store.md
-memory-store.md: a841158ed89a4821b79b66748007a21825106a77
-memory-store.zh.md: 977cee495902ccef2152cb98767a4ab1af8ae8e5
+memory-store.md: bae47e82eaa251432367e6ce0350e57dda1b3dba
+memory-store.zh.md: dae383b547c7dc3caebef9b52c424c4b0f3336a4

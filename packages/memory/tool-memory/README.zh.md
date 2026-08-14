@@ -4,7 +4,7 @@
 
 面向模型的 **`memory` 工具**：[`@deepseek-ai/dsh-memory`](../memory) 接缝的读写 Consumer。一次调用即可读取、整体替换或列出 `ctx.memoryStore` 为该会话工作区保存的笔记，而每次成功写入都会追加接缝的 `memory/written` 记录。
 
-本工具不拥有存储，也不决定后续会话加载什么。Service Provider 决定笔记存放在哪里（[`@deepseek-ai/dsh-memory-local`](../memory-local) 是第一个），而把索引放进模型请求则由相应的 Consumer 负责。
+本工具不拥有存储，也不决定后续会话加载什么。Service Provider 决定笔记存放在哪里（[`@deepseek-ai/dsh-memory-local`](../memory-local) 是第一个），而把索引放进模型请求的是 [`@deepseek-ai/dsh-memory-context`](../memory-context)。
 
 ## 命令
 
@@ -84,7 +84,7 @@ token 增长随模型写入或读回的每条笔记而增加，这些调用参�
 
 ## Known Limitations and Deferred Work
 
-- **没有任何东西自动加载记忆** —— 模型只看到它显式读取的笔记。希望每次请求都带上 `MEMORY.md` 的部署需要负责注入的那个 Consumer，它单独发布；在此之前，提示词分节要求模型维护一份没有任何东西自动读取的索引。
+- **本工具自身不加载任何内容** —— 模型只看到它显式读取的笔记。希望每次请求都带上 `MEMORY.md` 的部署，需要在本工具旁挂载 [`@deepseek-ai/dsh-memory-context`](../memory-context)；没有它时，提示词分节要求模型维护一份没有任何东西自动读取的索引。
 - **没有删除或重命名** —— 模型不再需要的笔记只能通过写入 `text: ""` 覆盖来撤回，该写入会被接受并存下一个空文件；这条笔记仍以 0 字节保留其名称与列表中的一行，没有任何命令能移除它。
 - **没有追加** —— 记录一条新事实要重写整条笔记，因此模型每次更新都要为整条笔记支付调用 token。
 - **两个并发写入方只保留较晚的那条笔记** —— 后端的写入锁为它们排序，但不做合并，而本工具没有需要保护的读-改-写配对。

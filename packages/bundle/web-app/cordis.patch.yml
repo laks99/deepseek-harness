@@ -97,11 +97,10 @@
     # Durable per-workspace notes (packages/memory/memory-local, owner-private
     # files below DSH_HOME). Host-plane: memory belongs to a workspace and
     # outlives every session in it, so a per-session realm would give each
-    # session its own store. The model-facing `memory` tool is a preset row
-    # (agent-presets/*/agent.cordis.yml), like every other tool below. Opt-in
-    # for now, because writing memory changes what a LATER session's model
-    # sees and nothing yet loads the index into a request — the injection
-    # plugin that closes that loop is the next change.
+    # session its own store. The model-facing `memory` tool and the MEMORY.md
+    # loader are preset rows (agent-presets/*/agent.cordis.yml), like every
+    # other per-session row below. Opt-in, because carrying notes forward
+    # changes what a LATER session's model reads.
     - id: memory-local
       name: '@deepseek-ai/dsh-memory-local'
       disabled: true
