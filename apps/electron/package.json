@@ -1,0 +1,22 @@
+{
+  "name": "@deepseek-ai/dsh-app-electron",
+  "description": "Unsigned Electron dev shell that opens the dsh web UI in a native macOS window",
+  "version": "0.1.0-rc.5",
+  "private": true,
+  "productName": "DeepSeek Harness",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "apps/electron"
+  },
+  "type": "module",
+  "main": "bootstrap.mjs",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "vitest": "^4.1.8"
+  }
+}
