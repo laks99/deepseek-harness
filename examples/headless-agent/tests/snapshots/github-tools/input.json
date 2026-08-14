@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "initialize" },
+    { "op": "newSession" },
+    { "op": "prompt", "text": "Read pull request 42, then its diff, then try to open a new pull request, and reply GH DONE." }
+  ]
+}

@@ -2429,6 +2429,42 @@ export interface Config {
 
 Source: [`packages/fs/tool-fs-search/src/index.ts:73`](../packages/fs/tool-fs-search/src/index.ts)
 
+<a id="deepseek-aidsh-tool-github"></a>
+
+## `@deepseek-ai/dsh-tool-github`
+
+Requires: `tools` · `subprocess` · `systemPrompt`
+
+```ts config-catalog
+/** Plugin config: the diff cap, process budgets, and the outward-action gate. */
+export interface Config {
+  /**
+   * Cap in bytes on one `gh_pr_diff` result. The head is kept and a notice
+   * naming this field is appended when the diff is cut.
+   */
+  maxDiffBytes?: number
+  /**
+   * Cooperative tool-call timeout budget (ms) on all four tools, enforced by
+   * `@deepseek-ai/dsh-tool-call-timeout-policy` through `exec.signal`.
+   */
+  timeoutMs?: number
+  /** Terminate-escalation grace (ms) handed to the subprocess seam, bounded by `MAX_TIMER_DELAY_MS`. */
+  graceMs?: number
+  /** Cap in bytes on the retained stderr tail quoted in `GH_FAILED` messages. */
+  stderrMaxBytes?: number
+  /**
+   * Whether `gh_pr_create` and `gh_pr_comment` ask for user approval before
+   * they run. Deployment-varying because the two calls publish to GitHub: an
+   * interactive product wants the prompt, while an automation whose authority
+   * to publish is established out of band cannot answer one. Defaults to true,
+   * and a composition with no approval channel turns the ask into a denial.
+   */
+  requireApproval?: boolean
+}
+```
+
+Source: [`packages/github/tool-github/src/index.ts:74`](../packages/github/tool-github/src/index.ts)
+
 <a id="deepseek-aidsh-tool-goal"></a>
 
 ## `@deepseek-ai/dsh-tool-goal`

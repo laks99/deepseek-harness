@@ -1,0 +1,28 @@
+#!/bin/sh
+# Deterministic stand-in for the GitHub CLI, placed first on PATH by the
+# tool-github snapshot so the scenario exercises the real spawn, argv, and
+# parsing paths without a network call or a repository. It answers only the
+# subcommands the tools issue; anything else exits non-zero like gh does.
+set -e
+
+case "$1 $2" in
+'pr view')
+  cat <<'JSON'
+{"number":42,"title":"Add the gh-backed pull-request tools","state":"OPEN","url":"https://github.com/deepseek-ai/deepseek-harness/pull/42","author":{"id":"MDQ6VXNlcjE=","is_bot":false,"login":"octocat","name":"Mona Lisa"},"baseRefName":"master","headRefName":"feat/github-tools","body":"Wraps the gh CLI for the pull-request lifecycle.\n\n## Test Plan\n- unit tests\n- keyless snapshot"}
+JSON
+  ;;
+'pr diff')
+  cat <<'DIFF'
+diff --git a/packages/github/tool-github/src/index.ts b/packages/github/tool-github/src/index.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/github/tool-github/src/index.ts
+@@ -0,0 +1,2 @@
++export const name = 'tool-github'
+DIFF
+  ;;
+*)
+  echo "fake gh: unsupported command: $*" >&2
+  exit 1
+  ;;
+esac

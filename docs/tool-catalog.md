@@ -38,6 +38,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
+| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`, `gh_pr_create`, `gh_pr_diff`, `gh_pr_view` | `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs (`requireApproval`, default true), and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
@@ -1823,6 +1824,137 @@ Constraints: concurrency and total-agent caps apply; no filesystem, network, tim
 ```
 
 Source: [`packages/workflow/tool-workflow/src/index.ts`](../packages/workflow/tool-workflow/src/index.ts)
+
+<a id="deepseek-aidsh-tool-github"></a>
+
+## `@deepseek-ai/dsh-tool-github`
+
+### `gh_pr_comment`
+
+Post a comment on a GitHub pull request through the gh CLI. THIS PUBLISHES TO GITHUB and the comment is visible to everyone who can see the repository: call it only when the user asked you to comment in this conversation. The comment goes to a pull request of the repository the session is working in.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch to comment on."
+    },
+    "body": {
+      "type": "string",
+      "description": "Comment body in markdown."
+    }
+  },
+  "required": [
+    "pr",
+    "body"
+  ]
+}
+```
+
+Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_create`
+
+Open a new pull request on GitHub through the gh CLI. THIS PUBLISHES TO GITHUB: call it only when the user asked for a pull request in this conversation. Write `title` and `body` yourself from the branch's commits and diff — read them first — and follow the repository's pull-request template or Test Plan conventions when it has them. The pull request is opened from the current branch of the repository the session is working in.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Pull-request title."
+    },
+    "body": {
+      "type": "string",
+      "description": "Pull-request description in markdown, written by you from the branch's changes."
+    },
+    "base": {
+      "type": "string",
+      "description": "Branch to merge into. Omit to use the repository default branch."
+    },
+    "draft": {
+      "type": "boolean",
+      "description": "Open the pull request as a draft."
+    }
+  },
+  "required": [
+    "title",
+    "body"
+  ]
+}
+```
+
+Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_diff`
+
+Read the unified diff of one GitHub pull request through the gh CLI. Omit `pr` to diff the current branch's pull request. The diff is capped and its head is returned, with a notice naming the cap when it is cut — read the changed files directly when you need the rest. This tool only reads; it changes nothing on GitHub.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
+    },
+    "repo": {
+      "type": "string",
+      "description": "OWNER/REPO to read instead of the repository the session is working in."
+    }
+  }
+}
+```
+
+Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_view`
+
+Read one GitHub pull request through the gh CLI: its number, title, state, URL, author, base and head branches, and description body. Omit `pr` to read the pull request for the current branch. Use this instead of a bash `gh`/`curl` call so the result is parsed and bounded. This tool only reads; it changes nothing on GitHub.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
+    },
+    "repo": {
+      "type": "string",
+      "description": "OWNER/REPO to read instead of the repository the session is working in."
+    }
+  }
+}
+```
+
+Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs (`requireApproval`, default true), and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in.
 
 <a id="deepseek-aidsh-tool-web"></a>
 

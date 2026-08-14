@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "op": "initialize" },
+    { "op": "newSession" },
+    { "op": "prompt", "text": "Read pull request 42 and reply GH MISSING when you cannot." }
+  ]
+}
