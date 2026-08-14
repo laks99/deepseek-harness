@@ -19,6 +19,8 @@ The harness holds no GitHub credential. `gh` reads the credentials `gh auth logi
 
 Only the read tools take `repo`. The outward pair acts on the repository the session is working in, so a mis-targeted publish cannot reach an unrelated repository; a deployment that needs cross-repository posting adds it deliberately rather than inheriting it from a read argument.
 
+`repo` requires `pr`: `gh` has no "current branch" to fall back on in a repository the session is not working in, so a call that sets `repo` without a `pr` target is refused before it reaches `gh` (real `gh` exits 1 with "argument required when using the --repo flag" for the same combination).
+
 ## Execution contract
 
 Every call runs exactly one `gh` process:
@@ -57,9 +59,15 @@ Each is carried on a `GithubError` (a `HarnessError` subclass), so the registry 
 
 The gate delegates through `next()` before raising its ask, so a sibling policy's deny survives: the ask is only ever added to a decision that was otherwise going to allow.
 
-**An ask that no channel can answer is a denial.** `ctx.tools` turns `ask` into a denial when no approval support is mounted, and the mounted approval service denies when no answerer is attached. So in a headless composition both outward tools always fail with their ask reason as the message, and only a product that mounts an approval channel — the desktop and web surfaces — can complete them. That is fail-closed and deliberate; the keyless snapshot pins the denial transcript.
+**An ask that no channel can answer is a denial, and the exact message names how far the request got.** Three cases occur in a real deployment:
 
-There is no config that turns the gate off. A non-interactive composition that needs to publish composes an `ApprovalService` answerer of its own — this package's approval tests show the shape — because no shipped answerer serves headless compositions today. A deployment that does not want to write one does not mount these tools.
+- **No `ApprovalService` mounted at all** — `ctx.tools` denies with the listener's own ask reason: `Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.` (`gh_pr_comment` denies the same way, with its own reason.) The keyless snapshot pins this transcript; its example composition mounts no approval plugin.
+- **`ApprovalService` mounted with no answerer attached — the shipped `base` + `headless` composition.** The service's own fail-closed default applies: `Error: tool "gh_pr_create" requires approval, but no approval channel is available`.
+- **Session approval policy `never` (the `danger-full-access` preset)** — the service rejects before any answerer would be asked: `Error: the user rejected tool "gh_pr_create"`.
+
+Every case above is fail-closed and deliberate; only a product with a mounted, answered approval channel — such as the desktop and web surfaces — completes these calls.
+
+There is no config that turns the gate off. A non-interactive composition that needs to publish composes an `ApprovalService` answerer of its own — this package's approval tests show the shape — because no shipped answerer serves a headless CLI composition today. A deployment that does not want to write one does not mount these tools.
 
 ## Config
 
@@ -160,7 +168,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-`Opened pull request <url>` or `Posted comment <url>`. Under the default gate the model instead sees `Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.` (or the `gh_pr_comment` wording) whenever no approval channel answers.
+`Opened pull request <url>` or `Posted comment <url>` when the call is approved. Otherwise one of three denial messages, depending on how far the request got before failing closed: the listener's own ask reason with no `ApprovalService` composed at all (for example `Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.`), `Error: tool "gh_pr_create" requires approval, but no approval channel is available` when one is composed but unanswered — the shipped `base` + `headless` composition — or `Error: the user rejected tool "gh_pr_create"` when the session's approval policy is `never`.
 
 #### Token effect
 
@@ -193,4 +201,6 @@ Append-only; newly visible content follows the reusable request prefix and does 
 - **A body is capped, not chunked** — `maxBodyBytes` refuses an oversized pull-request or comment body rather than splitting or truncating it, because a silently shortened published body is worse than a refusal the model can act on.
 - **A `pr` argument is resolved by `gh`, not by the tools** — once validated and placed after the option terminator, a number, URL, or branch name matches by `gh`'s own rules, so an ambiguous or prefix-like branch resolves however `gh` resolves it. The tools add no matching of their own and do not disambiguate. What they do guarantee is that the value is read as a target and never as an option.
 - **A truncated diff is not recoverable from the result** — the omitted bytes are dropped rather than spilled, so a cut diff is followed up by reading the changed files. Routing the full diff through `ctx.spillStore` (as the search tools do) is deferred until a consumer needs it.
-- **No shipped answerer serves a headless composition** — the outward tools always deny there, and there is no bypass knob. A deployment that needs them composes its own `ApprovalService` answerer (this package's approval tests show the shape) or does not mount them; the approval seam has no auto-approve policy to fall back on, and `never` rejects rather than allows.
+- **Pull-request content is attacker-controllable text with no lower-authority framing.** Anyone can open a pull request or write its title, body, or diff, and `gh_pr_view`/`gh_pr_diff` return that text into the model's context unmarked, at the same trust level as the rest of the conversation. The read tools carry no prompt-injection defense of their own; the mitigation this package ships is structural — the unconditional ask on `gh_pr_create` and `gh_pr_comment` breaks the read-then-publish loop an injected instruction would need to complete unattended. General content framing for untrusted external text is a repo-wide decision, not a per-package one, and is recorded as future work.
+- **The approval gate binds only these four tool names.** A composition that also mounts `bash` can run the `gh` CLI directly through a shell call with no ask at all — the sandbox governs what a shell command can do to the filesystem, not which commands require approval. A deployment that wants the gate to be a real enforcement boundary must also gate shell access via a pre-execute policy of its own; this package's own `tools/pre-execute` listener is the pattern to follow.
+- **No shipped answerer serves a headless CLI composition; the ACP automation surface forwards approvals to its client.** The outward tools always deny in the shipped `base` + `headless` bundle, and there is no bypass knob there. A deployment that needs them in a headless CLI composition composes its own `ApprovalService` answerer (this package's approval tests show the shape) or does not mount them; the approval seam has no auto-approve policy to fall back on, and `never` rejects rather than allows.

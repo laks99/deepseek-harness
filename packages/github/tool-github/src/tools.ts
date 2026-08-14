@@ -124,16 +124,33 @@ function repoArgs(repo: string | undefined): string[] {
 }
 
 /**
+ * Refuse `repo` set without an explicit `pr` target, once `repo` itself is
+ * already known to be a well-formed value. `gh` has no "current branch" to
+ * fall back on in a repository the session is not working in, and real `gh`
+ * enforces exactly that: `gh pr view --repo OWNER/REPO` with no target exits 1
+ * with "argument required when using the --repo flag". Refusing here turns
+ * the same requirement into a structured tool error the model can act on,
+ * instead of a `GH_FAILED` process failure.
+ */
+function requireTargetWithRepo(args: PrTargetArgs): void {
+  if (args.repo !== undefined && args.pr === undefined) {
+    throw new Error('invalid repo: gh requires a "pr" target when "repo" is set — pass "pr" together with "repo"')
+  }
+}
+
+/**
  * Resolve one `gh_pr_view` request into its complete invocation.
  * @param args - the model's optional target and repository.
  * @param stdoutMaxBytes - cap on the retained `--json` document.
  * @returns the resolved argument vector and stdout cap.
  */
 export function resolvePrView(args: PrTargetArgs, stdoutMaxBytes: number): GhSpec {
+  const repo = repoArgs(args.repo)
+  requireTargetWithRepo(args)
   return {
     args: [
       'pr', 'view',
-      ...repoArgs(args.repo),
+      ...repo,
       '--json', PR_VIEW_FIELDS.join(','),
       OPTION_TERMINATOR, ...targetArgs(args.pr),
     ],
@@ -150,10 +167,12 @@ export function resolvePrView(args: PrTargetArgs, stdoutMaxBytes: number): GhSpe
  * @returns the resolved argument vector and stdout cap.
  */
 export function resolvePrDiff(args: PrTargetArgs, maxDiffBytes: number): GhSpec {
+  const repo = repoArgs(args.repo)
+  requireTargetWithRepo(args)
   return {
     args: [
       'pr', 'diff',
-      ...repoArgs(args.repo),
+      ...repo,
       '--color', 'never',
       OPTION_TERMINATOR, ...targetArgs(args.pr),
     ],
@@ -239,7 +258,11 @@ export function applyGithubTools(ctx: Context, options: GithubToolOptions): void
       oneOf: [{ type: 'integer' }, { type: 'string' }],
       description: 'Pull-request number, URL, or head branch. Omit to use the current branch.',
     },
-    repo: { type: 'string', description: 'OWNER/REPO to read instead of the repository the session is working in.' },
+    repo: {
+      type: 'string',
+      description: 'OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — '
+        + 'there is no current-branch fallback in another repository.',
+    },
   } as const
 
   ctx.tools.register(defineTool({

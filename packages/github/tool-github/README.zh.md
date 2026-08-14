@@ -19,6 +19,8 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 
 只有读取类工具接受 `repo`。对外的一对作用于会话正在工作的仓库，因此目标写错也不会波及无关仓库；需要跨仓库发布的部署应显式添加，而不是从读取参数继承而来。
 
+`repo` 需要配合 `pr`：在会话未工作的仓库中，`gh` 没有"当前分支"可以回退，因此设置了 `repo` 但未提供 `pr` 目标的调用会在到达 `gh` 之前被拒绝（对相同组合，真实的 `gh` 会以退出码 1 报错 "argument required when using the --repo flag"）。
+
 ## 执行约定
 
 每次调用恰好运行一个 `gh` 进程：
@@ -57,9 +59,15 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 
 门禁在抛出询问前会先通过 `next()` 委派，因此兄弟策略的拒绝得以保留：询问只会叠加在原本将要放行的决定之上。
 
-**无人能回答的询问就是拒绝。** 当没有挂载审批支持时，`ctx.tools` 会把 `ask` 变成拒绝；而已挂载的审批服务在没有应答方时也会拒绝。因此在 headless 组合中两个对外工具始终失败，消息即其询问理由；只有挂载了审批通道的产品——桌面与 Web 界面——才能完成它们。这是刻意的失败关闭策略；无密钥快照固定了该拒绝的对话记录。
+**无人能回答的询问就是拒绝，而具体消息会指明请求究竟走到了哪一步。** 真实部署中会出现三种情形：
 
-不存在关闭该门禁的配置。需要发布的非交互式组合应自行组合一个 `ApprovalService` 应答方——本包的审批测试展示了它的形态——因为目前没有任何随包发布的应答方服务于 headless 组合。不想编写应答方的部署就不挂载这些工具。
+- **完全没有挂载 `ApprovalService`**——`ctx.tools` 会以监听器自己的询问理由作为拒绝消息：`Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.`（`gh_pr_comment` 以同样方式拒绝，理由是它自己的措辞。）无密钥快照固定的正是这份对话记录；其示例组合完全没有挂载审批插件。
+- **已挂载 `ApprovalService` 但未接入应答方——即已发布的 `base` + `headless` 组合。** 此时适用该服务自身的失败关闭默认值：`Error: tool "gh_pr_create" requires approval, but no approval channel is available`。
+- **会话审批策略为 `never`（`danger-full-access` 预设）**——服务会在询问任何应答方之前就直接拒绝：`Error: the user rejected tool "gh_pr_create"`。
+
+以上每种情形都是刻意为之的失败关闭；只有挂载了应答方且确实作答的审批通道的产品——例如桌面与 Web 界面——才能完成这些调用。
+
+不存在关闭该门禁的配置。需要发布的非交互式组合应自行组合一个 `ApprovalService` 应答方——本包的审批测试展示了它的形态——因为目前没有任何随包发布的应答方服务于 headless CLI 组合。不想编写应答方的部署就不挂载这些工具。
 
 ## 配置
 
@@ -160,7 +168,7 @@ author: <login>
 
 #### 模型看到的内容
 
-`Opened pull request <url>` 或 `Posted comment <url>`。在默认门禁下，只要没有审批通道应答，模型看到的是 `Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.`（或 `gh_pr_comment` 的对应措辞）。
+调用获批时，模型看到 `Opened pull request <url>` 或 `Posted comment <url>`；否则会看到三种拒绝消息之一，取决于请求在失败关闭前走到了哪一步：完全没有组合 `ApprovalService` 时是监听器自己的询问理由（例如 `Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.`），组合了 `ApprovalService` 但未接入应答方——即已发布的 `base` + `headless` 组合——时是 `Error: tool "gh_pr_create" requires approval, but no approval channel is available`，会话审批策略为 `never` 时则是 `Error: the user rejected tool "gh_pr_create"`。
 
 #### Token 影响
 
@@ -184,7 +192,7 @@ author: <login>
 
 仅追加；新出现的内容位于可复用的请求前缀之后，不会使已有条目失效。
 
-## Known Limitations and Deferred Work
+## 已知限制与暂缓事项
 
 - **仅限 pull request**——没有 issue 工具，没有 review 线程或 review 评论工具，没有合并、关闭或打标签操作，也没有 checks/status 读取。`gh` 覆盖了全部这些；每一项都是带有自身审批问题的独立面向模型的面，因此按真实需求证据添加，而不是因为 CLI 暴露了它们就添加。
 - **没有 webhook、GitHub App 或 Action 打包**——本包是 CLI 的消费方。把 harness *作为* GitHub Action 运行需要 stream-json 自动化面，响应 webhook 需要服务端事件入口；两者都不在这里。
@@ -193,4 +201,6 @@ author: <login>
 - **正文是设上限而非分块**——`maxBodyBytes` 会拒绝超长的 pull request 或评论正文，而不是拆分或截断它，因为悄悄变短的已发布正文比一次模型可以据此行动的拒绝更糟。
 - **`pr` 参数由 `gh` 解析，而非由工具解析**——在通过校验并置于选项终止符之后，数字、URL 或分支名按 `gh` 自己的规则匹配，因此有歧义或形如前缀的分支会按 `gh` 的方式解析。工具不添加自己的匹配，也不做消歧。工具保证的是：该值一定被当作目标读取，绝不会被当作选项。
 - **被截断的 diff 无法从结果中恢复**——被省略的字节是丢弃而非落盘，因此被截断的 diff 需要通过读取变更文件来跟进。像搜索工具那样把完整 diff 经 `ctx.spillStore` 落盘的做法，推迟到有消费方需要时再做。
-- **没有任何随包发布的应答方服务于 headless 组合**——对外工具在那里始终拒绝，且不存在绕过开关。需要它们的部署应自行组合 `ApprovalService` 应答方（本包的审批测试展示了它的形态），或者干脆不挂载它们；审批接缝没有可回退的自动批准策略，而 `never` 是拒绝而非放行。
+- **Pull request 内容是攻击者可控的文本，且没有低权限标注。** 任何人都能创建 pull request 并撰写其标题、正文或 diff，而 `gh_pr_view`/`gh_pr_diff` 会把这些文本原样送入模型上下文，标注等级与对话其余部分相同。这两个读取工具本身不带任何提示注入防御；本包实际发布的缓解手段是结构性的——`gh_pr_create` 与 `gh_pr_comment` 上无条件的询问，切断了被注入指令需要独立完成的"先读取、后发布"闭环。面向不可信外部文本的通用内容标注是一项全仓库范围的决策，而非单个包的决策，已记录为未来工作。
+- **审批门禁只绑定这四个工具名。** 同时挂载了 `bash` 的组合可以直接通过 shell 调用运行 `gh` CLI，完全不经过询问——沙箱约束的是 shell 命令对文件系统的影响，而不是哪些命令需要审批。想让门禁成为真正强制边界的部署，也必须通过自己的 pre-execute 策略给 shell 访问设门禁；本包自身的 `tools/pre-execute` 监听器就是可参照的写法。
+- **没有任何随包发布的应答方服务于 headless CLI 组合；ACP 自动化界面会把审批转发给其客户端。** 在已发布的 `base` + `headless` bundle 中，对外工具始终拒绝，且那里不存在绕过开关。需要在 headless CLI 组合中使用它们的部署应自行组合 `ApprovalService` 应答方（本包的审批测试展示了它的形态），或者干脆不挂载它们；审批接缝没有可回退的自动批准策略，而 `never` 是拒绝而非放行。

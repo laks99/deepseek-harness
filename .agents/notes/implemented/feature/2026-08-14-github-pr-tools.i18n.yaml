@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-14-github-pr-tools.md
-2026-08-14-github-pr-tools.md: 4c52c850bee07f0779710c4a8f975d0ae5c47c67
-2026-08-14-github-pr-tools.zh.md: bdb391524906321910ce83008c0754091879ba6e
+2026-08-14-github-pr-tools.md: a4980a25e4b41e44d7c6e4811599276368cfe699
+2026-08-14-github-pr-tools.zh.md: 7e8f3440987ea1771f75c2777a64beca8eda59f7

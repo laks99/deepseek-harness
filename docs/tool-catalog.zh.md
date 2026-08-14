@@ -40,7 +40,7 @@
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的后台任务控制器：后台 bash 命令、PTY 发送和 subagent 都通过相同的 3 个工具读取、列出和终止。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
-| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`、`gh_pr_create`、`gh_pr_diff`、`gh_pr_view` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | 这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前无条件请求审批，且基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。 |
+| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`、`gh_pr_create`、`gh_pr_diff`、`gh_pr_view` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | 这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
@@ -1922,7 +1922,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
     },
     "repo": {
       "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in."
+      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
     }
   }
 }
@@ -1951,7 +1951,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
     },
     "repo": {
       "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in."
+      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
     }
   }
 }
@@ -1959,7 +1959,7 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
 
-这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前无条件请求审批，且基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。
+这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。
 
 <a id="deepseek-aidsh-tool-web"></a>
 

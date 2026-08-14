@@ -550,7 +550,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolGithub)
     },
     note:
-      'The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that unconditionally asks for approval before either runs, and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. A model argument cannot become a gh option: the pull-request target follows an option terminator and any command-line value starting with `-` is refused.',
+      'The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs, with no config to disable it, and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. A model argument cannot become a gh option: the pull-request target follows an option terminator and any command-line value starting with `-` is refused.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-web',

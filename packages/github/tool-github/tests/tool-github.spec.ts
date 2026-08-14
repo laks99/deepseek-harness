@@ -165,12 +165,21 @@ async function withApproval(ctx: Context): Promise<FakeApproval> {
 /** A stand-in agent whose session header carries the given cwd. */
 const agent = (cwd?: string) => ({ session: { header: { id: 'session-1', ...cwd !== undefined ? { cwd } : {} } } })
 
+/**
+ * A stand-in agent whose session also satisfies the real `ApprovalService`'s
+ * request precondition: an open turn to enclose the `approval/asked` +
+ * `approval/decided` audit pair, and an `append` it can call. `FakeApproval`
+ * (above) never reaches this path — it overrides `request` outright — so only
+ * a test that mounts the real service needs it.
+ */
+const approvalAgent = () => ({ session: { events: [{ type: 'turn/start' }], append: () => ({}) } })
+
 let callCounter = 0
 function call(
   ctx: Context,
   name: string,
   args: unknown,
-  options: { cwd?: string; signal?: AbortSignal; withAgent?: boolean } = {},
+  options: { cwd?: string; signal?: AbortSignal; withAgent?: boolean; agent?: NonNullable<ToolExecution['agent']> } = {},
 ) {
   callCounter += 1
   const base = {
@@ -181,7 +190,7 @@ function call(
   }
   return ctx.tools.execute(options.withAgent === false
     ? base
-    : { ...base, agent: agent(options.cwd) as unknown as NonNullable<ToolExecution['agent']> })
+    : { ...base, agent: options.agent ?? (agent(options.cwd) as unknown as NonNullable<ToolExecution['agent']>) })
 }
 
 /** The model-facing text of a settled tool result. */
@@ -277,6 +286,18 @@ describe('resolve(request): Spec', () => {
       .toThrow(/invalid repo: a value starting with "-" would be read as a gh option/)
     expect(() => resolvePrCreate({ title: 'T', body: 'B', base: '--web' }, 1024))
       .toThrow(/invalid base: a value starting with "-" would be read as a gh option/)
+  })
+
+  // Real gh enforces this too: `gh pr view --repo OWNER/REPO` with no target
+  // exits 1 with "argument required when using the --repo flag" because it has
+  // no current-branch fallback outside the session's own repository.
+  it('refuses repo without an explicit pr target', () => {
+    const refusal = /invalid repo: gh requires a "pr" target when "repo" is set/
+    expect(() => resolvePrView({ repo: 'acme/widget' }, 1024)).toThrow(refusal)
+    expect(() => resolvePrDiff({ repo: 'acme/widget' }, 1024)).toThrow(refusal)
+    // Setting both is fine — this is what the refusal exists to require.
+    expect(() => resolvePrView({ repo: 'acme/widget', pr: 42 }, 1024)).not.toThrow()
+    expect(() => resolvePrDiff({ repo: 'acme/widget', pr: 42 }, 1024)).not.toThrow()
   })
 
   it('keeps every emitted flag ahead of the option terminator', () => {
@@ -679,6 +700,24 @@ describe('outward-facing tools', () => {
     expect(textOf(result)).toBe(
       'Error: gh_pr_create publishes a new pull request to GitHub; it runs only with explicit user approval.',
     )
+    expect(subprocess.spawns).toHaveLength(0)
+  })
+
+  // Distinct from the case above: here a real `ApprovalService` IS mounted —
+  // matching the shipped `base` + `headless` composition, where the base
+  // bundle carries the row unconditionally — but nothing answers
+  // `approval/request`. That is a different code path in the seam (the
+  // service's own fail-closed default, not ctx.tools's "no approval support
+  // mounted" degrade) and it produces a different denial message; both are
+  // documented in the README and must not be conflated.
+  it('denies with the seam\'s own no-channel reason when a real ApprovalService is mounted but nobody answers', async () => {
+    const { ctx, subprocess } = await setup()
+    await ctx.plugin(ApprovalService)
+    const result = await call(ctx, 'gh_pr_create', { title: 'T', body: 'B' }, {
+      agent: approvalAgent() as unknown as NonNullable<ToolExecution['agent']>,
+    })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe('Error: tool "gh_pr_create" requires approval, but no approval channel is available')
     expect(subprocess.spawns).toHaveLength(0)
   })
 
