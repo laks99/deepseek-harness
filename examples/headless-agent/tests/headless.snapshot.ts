@@ -56,9 +56,13 @@ const reasoningConfigPath = fileURLToPath(new URL('./fixtures/cli.cordis.yml', i
 const deepseekDefaultsConfigPath = fileURLToPath(new URL('./fixtures/deepseek-defaults.cordis.yml', import.meta.url))
 const headlessOverlayPath = fileURLToPath(new URL('./fixtures/headless-profile.cordis.yml', import.meta.url))
 const headlessSessionExpected = join(snapshotsDir, 'headless-profile', 'session.expected.jsonl')
+const headlessStreamExpected = join(snapshotsDir, 'headless-profile', 'stream-json.expected.jsonl')
 const headlessFailureExpected = join(snapshotsDir, 'headless-profile', 'stderr.expected.txt')
 const cliMockLlmPluginPath = fileURLToPath(new URL('./fixtures/cli-mock-llm.ts', import.meta.url))
 const refreshing = process.env.DSH_SNAPSHOT === 'refresh'
+
+/** A session id as the runners mint it: `session-` plus a v4 uuid. */
+const SESSION_ID_RE = /session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 interface JsonObject {
   [key: string]: unknown
@@ -131,12 +135,14 @@ function normalizeHeadlessStream(rawStdout: string, cwd: string): string {
   if (records.length === 0) throw new Error('headless snapshot emitted no stream-json records')
   const final = records.at(-1)
   if (final?.type !== 'result') throw new Error('headless snapshot did not end with a result record')
-  if (records.slice(0, -1).some(record => record.type !== 'session_event')) {
+  if (records.slice(0, -1).some(record => record.type !== 'event')) {
     throw new Error('headless snapshot emitted a non-event record before its result')
   }
 
-  const sessionIds = [...new Set(records.flatMap(record => typeof record.sessionId === 'string' ? [record.sessionId] : []))]
-  if (sessionIds.length !== 1) throw new Error(`headless snapshot streamed ${sessionIds.length} main session ids`)
+  // The frames carry session-log envelopes, which name no session; scan for the
+  // ids an event's data can embed (a delegated child's, for one) so they scrub
+  // to a token instead of a bare uuid.
+  const sessionIds = [...new Set(rawStdout.match(SESSION_ID_RE) ?? [])]
   const context: NormalizeContext = { sessionIds, cwd }
   const events = records.slice(0, -1).map((record) => {
     if (record.event === null || typeof record.event !== 'object' || Array.isArray(record.event)) {
@@ -250,6 +256,70 @@ describe('headless stream-json snapshots', () => {
 
     expect(result.stdout).toBe('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP\n')
     expect(result.stderr).toBe('')
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('streams the whole session through the product headless --output-format stream-json', async () => {
+    const task = 'Prove the product headless stream-json output format with one real tool round trip.'
+    let runCwd = ''
+    let persistedSeqs: unknown[] = []
+    const result = await runLoaderSmoke({
+      label: 'product headless stream-json profile snapshot',
+      tempDirPrefix: 'headless-snapshot-profile-stream-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, '--output-format', 'stream-json', task],
+      tsconfigPath,
+      env: {
+        DSH_PERMISSION_MODE: 'danger-full-access',
+        DSH_TELEMETRY_DISABLED: '1',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: async (cwd) => {
+        runCwd = cwd
+        await prepareCliMockFixture(cwd)
+      },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd, join(cwd, '.dsh', 'sessions'))
+        const persisted = logs[0]
+        if (persisted === undefined) throw new Error('the headless profile did not persist its session')
+        persistedSeqs = parseJsonl(persisted.content).slice(1).map(record => record.seq)
+      },
+    })
+
+    // The stream is the session log: every persisted event reaches stdout, in
+    // the order the log recorded it.
+    expect(parseJsonl(result.stdout).slice(0, -1).map(record => (record.event as JsonObject).seq))
+      .toEqual(persistedSeqs)
+    // stdout purity: frames only, no banner and no final text line.
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(headlessStreamExpected, normalized)
+    expect(normalized).toBe(await readFile(headlessStreamExpected, 'utf8'))
+    expect(parseJsonl(result.stdout).at(-1)).toEqual({
+      type: 'result',
+      finalResponse: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP',
+      turnEnd: 'completed',
+    })
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('rejects an unknown output format before booting the tree', async () => {
+    const result = await runLoaderSmoke({
+      label: 'product headless output-format rejection snapshot',
+      tempDirPrefix: 'headless-snapshot-profile-format-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, '--output-format', 'jsonl', 'unreachable task'],
+      tsconfigPath,
+      expectedExitCode: 1,
+      env: {
+        DSH_TELEMETRY_DISABLED: '1',
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: prepareCliMockFixture,
+    })
+
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('error: --output-format must be text or stream-json, got "jsonl"')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('prints a terminal model failure through the product headless profile command', async () => {
@@ -843,7 +913,7 @@ describe('headless stream-json snapshots', () => {
     const records = parseJsonl(result.stdout)
     expect(records.at(-1)).toMatchObject({
       type: 'result',
-      output: 'PARENT_RECEIVED_CHILD_RESULT',
+      finalResponse: 'PARENT_RECEIVED_CHILD_RESULT',
     })
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(streamExpected, normalized)

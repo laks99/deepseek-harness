@@ -113,8 +113,7 @@ describe('descriptor-less cold child diagnostic snapshot', () => {
     const records = result.stdout.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
     expect(records.at(-1)).toMatchObject({
       type: 'result',
-      sessionId: parentId,
-      output: 'The stored subagent is unreadable. PARENT_DONE',
+      finalResponse: 'The stored subagent is unreadable. PARENT_DONE',
     })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })
