@@ -354,6 +354,10 @@ importers:
         version: 10.0.0
 
   apps/electron:
+    dependencies:
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:^
+        version: link:../../packages/util/home-paths
     devDependencies:
       electron:
         specifier: ^33.0.0

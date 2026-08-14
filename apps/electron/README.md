@@ -20,15 +20,28 @@ pnpm run demo:mac
 
 `pnpm run demo:mac` runs `pnpm --dir apps/electron start`, which runs `electron .`. Electron's main process cannot execute TypeScript directly, so `bootstrap.mjs` (the package's `main` entry) registers `tsx`'s ESM loader hook in-process before loading `main.ts` — see the comment in `bootstrap.mjs` for why this differs from the `node --import tsx/esm` invocation the CLI and its tests use.
 
+### Install troubleshooting: `Electron failed to install correctly`
+
+If `pnpm run demo:mac` fails immediately with `Error: Electron failed to install correctly, please delete node_modules/electron and try installing again`, the postinstall's binary download landed a truncated zip in the local `@electron/get` cache (`~/Library/Caches/electron` on macOS). `install.js` trusts a cached archive without re-verifying it, so every rerun silently reuses the truncated file and exits 0 without ever writing `dist/version` or `path.txt` — the two files Electron's own loader needs and the exact symptom that error message names. Purge the cache entry and reinstall:
+
+```sh
+rm -rf ~/Library/Caches/electron
+pnpm --dir apps/electron install
+```
+
 ## Status
 
 Unsigned developer shell, macOS only. There is no code-signing identity, no notarization, and no packaged `.app` distributable — this runs only from a source checkout via `electron .`.
 
+## Security
+
+The window loads a live, network-facing `dsh web` page whose content includes rendered agent/model output, which is not fully trusted. `windowOptions()` disables Node integration, isolates the preload context, and enables Chromium's renderer sandbox (see Testing). `main.ts` additionally denies every `window.open`-style popup (redirecting the target to the OS browser via `shell.openExternal` instead) and restricts top-level page navigation to the loaded `dsh web` origin — a same-origin check the page's own `loadURL` call is exempt from, since only in-page navigation after that (a link click, a script setting `location.href`) can target somewhere else. Any other origin also opens in the OS browser rather than replacing the shell window's content.
+
 ## Testing
 
-`src/launch.ts` holds every decision this shell makes (readiness-line parsing, the launcher spawn command, window and menu configuration) as pure, unit-tested functions — `pnpm vitest run apps/electron` covers them at 100% statement/line/function coverage. `main.ts` only wires those helpers to Electron lifecycle events and carries no logic of its own to unit test.
+`src/launch.ts` holds every decision this shell makes (readiness-line parsing, the launcher spawn command, waiting for and stopping the launcher child, same-origin navigation checks, window and menu configuration) as pure, unit-tested functions — `pnpm vitest run apps/electron` covers them at 100% statement/branch/line/function coverage. `main.ts` only wires those helpers to Electron lifecycle events and carries no logic of its own to unit test.
 
-Actually opening a window (the `pnpm run demo:mac` boot smoke) needs a real display and the downloaded Electron binary, so it is **not** part of any automated gate — verify it manually after changes to `main.ts` or the window/menu helpers. The helper unit tests are the CI-verifiable surface for this package.
+Actually opening a window (the `pnpm run demo:mac` boot smoke) needs a real display and the downloaded Electron binary, so it is **not** part of any automated gate — verify it manually after changes to `main.ts` or the window/menu helpers: confirm the launcher child appears in the process list, its port answers over HTTP, an `Electron Helper (Renderer)` process exists, and a `SIGTERM` to the Electron process takes the whole tree down (including the launcher child — plain `child_process` does not propagate signals to an orphan on parent exit) within its five-second graceful-drain window. The helper unit tests are the CI-verifiable surface for this package.
 
 ## Known Limitations and Deferred Work
 

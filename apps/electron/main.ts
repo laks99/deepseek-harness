@@ -3,137 +3,124 @@
  * single instance, spawn the repository's own source launcher, open a
  * `BrowserWindow` at its printed URL, and manage the child process through
  * shutdown. Decision-shaped logic (URL parsing, spawn argument resolution,
- * window and menu configuration) lives in `src/launch.ts` and is unit
- * tested there; this file only wires Electron's lifecycle events to those
- * pure helpers, so it carries no test coverage of its own — see
- * `apps/electron/README.md`'s testing note.
+ * waiting for/stopping the child, same-origin checks, window and menu
+ * configuration) lives in `src/launch.ts` and is unit tested there; this
+ * file only wires Electron's lifecycle events to those pure helpers, so it
+ * carries no test coverage of its own — see `apps/electron/README.md`'s
+ * testing note.
  * @module @deepseek-ai/dsh-app-electron/main
  */
-import type { ChildProcessByStdio } from 'node:child_process'
 import { spawn } from 'node:child_process'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import type { Readable } from 'node:stream'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { app, BrowserWindow, dialog, Menu, shell } from 'electron'
-import { dshSpawnArgs, menuTemplate, parseWebUrlLine, REPO_ROOT, windowOptions } from './src/launch.ts'
-
-/** The launcher child's process type for `stdio: ['ignore', 'pipe', 'pipe']` — no stdin, piped stdout/stderr. */
-type LauncherProcess = ChildProcessByStdio<null, Readable, Readable>
+import {
+  createChildStopper,
+  dshSpawnArgs,
+  isSameOrigin,
+  menuTemplate,
+  REPO_ROOT,
+  waitForReadyUrl,
+  windowOptions,
+} from './src/launch.ts'
 
 /** How long to wait for the launcher's `dsh web: <url>` readiness line before giving up. */
 const READY_TIMEOUT_MS = 30_000
 /** Grace period for the launcher's documented graceful drain (SIGTERM) before escalating to SIGKILL. */
 const SHUTDOWN_GRACE_MS = 5_000
-
 /**
- * Waits for the child's stdout to print a `dsh web` readiness line, buffering
- * partial chunks across a line boundary.
- * @param child - The spawned launcher process.
- * @returns The URL parsed from the readiness line.
- * @throws If the child exits, errors, or does not become ready within {@link READY_TIMEOUT_MS}.
+ * How long a fatal-error dialog stays on screen before the process force-exits.
+ * `dialog.showErrorBox` has no dismissal callback, and an open native dialog can
+ * defer `app.quit()` indefinitely on macOS; a bounded wait plus `app.exit()`
+ * guarantees the process always terminates, with or without anyone there to
+ * click through the dialog. The fatal reason is also always on stderr (see
+ * {@link reportFatal}), which is what a headless caller actually observes.
  */
-function waitForReadyUrl(child: LauncherProcess): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let buffered = ''
-    const timer = setTimeout(() => {
-      reject(new Error(`dsh web did not print its ready line within ${String(READY_TIMEOUT_MS)}ms`))
-    }, READY_TIMEOUT_MS)
-    const onData = (chunk: Buffer): void => {
-      buffered += chunk.toString()
-      const lines = buffered.split('\n')
-      buffered = lines.pop() ?? ''
-      for (const line of lines) {
-        const url = parseWebUrlLine(line)
-        if (url !== undefined) {
-          clearTimeout(timer)
-          settle()
-          resolve(url)
-          return
-        }
-      }
-    }
-    const onExit = (code: number | null): void => {
-      clearTimeout(timer)
-      settle()
-      reject(new Error(`dsh web exited before printing its ready line (code ${String(code)})`))
-    }
-    const onError = (error: Error): void => {
-      clearTimeout(timer)
-      settle()
-      reject(error)
-    }
-    const settle = (): void => {
-      child.stdout.off('data', onData)
-      child.off('exit', onExit)
-      child.off('error', onError)
-    }
-    child.stdout.on('data', onData)
-    child.once('exit', onExit)
-    child.once('error', onError)
-  })
-}
+const FATAL_DIALOG_DISPLAY_MS = 3_000
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   let mainWindow: BrowserWindow | undefined
-  let child: LauncherProcess | undefined
-  let stopping: Promise<void> | undefined
+  let pendingFocus = false
+  let stopper: ReturnType<typeof createChildStopper> | undefined
+  // Set the instant any shutdown starts (quit request or fatal report), and
+  // checked by the boot-failure and post-boot-exit paths: a child-process
+  // rejection/exit that happens BECAUSE we are already stopping it is the
+  // shutdown already in progress, not a fresh failure, so it reports nothing
+  // of its own.
+  let quitting = false
+
+  /** Stops the launcher child if one was ever spawned; a no-op otherwise. */
+  function stopChild(): Promise<void> {
+    quitting = true
+    return stopper?.stop() ?? Promise.resolve()
+  }
 
   /** Opens the harness's on-disk configuration/profile directory in the OS file manager. */
   function openConfig(): void {
-    void shell.openPath(process.env.DSH_HOME ?? join(homedir(), '.dsh'))
+    void shell.openPath(resolveDshHome())
   }
 
   /**
-   * SIGTERMs the launcher child and waits up to {@link SHUTDOWN_GRACE_MS} for
-   * its documented graceful drain, escalating to SIGKILL after. Idempotent —
-   * concurrent and repeated calls (window-all-closed followed by
-   * before-quit) join the same in-flight stop.
+   * Reports a fatal, unrecoverable failure on stderr — unconditionally, so a
+   * headless caller sees the reason even when no dialog is ever dismissed —
+   * and via a native dialog for interactive use, stops the launcher child if
+   * one is still running, then force-exits. Uses `app.exit()`, never
+   * `app.quit()`: an unresolved dialog must never leave the process hung.
+   * @param title - Dialog title and stderr label.
+   * @param message - Human-readable failure reason.
    */
-  function stopChild(): Promise<void> {
-    if (stopping !== undefined) return stopping
-    const dying = child
-    if (dying === undefined || dying.exitCode !== null || dying.signalCode !== null) {
-      stopping = Promise.resolve()
-      return stopping
-    }
-    stopping = new Promise((resolve) => {
-      const forceKill = setTimeout(() => { dying.kill('SIGKILL') }, SHUTDOWN_GRACE_MS)
-      dying.once('exit', () => { clearTimeout(forceKill); resolve() })
-      dying.kill('SIGTERM')
+  function reportFatal(title: string, message: string): void {
+    console.error(`dsh electron shell: ${title}: ${message}`)
+    dialog.showErrorBox(title, message)
+    void stopChild().finally(() => {
+      setTimeout(() => { app.exit(1) }, FATAL_DIALOG_DISPLAY_MS)
     })
-    return stopping
   }
 
   async function boot(): Promise<void> {
     const { command, args } = dshSpawnArgs()
     const proc = spawn(command, args, { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] as const })
-    child = proc
+    stopper = createChildStopper(proc, SHUTDOWN_GRACE_MS)
     proc.stderr.on('data', (chunk: Buffer) => { console.error(chunk.toString()) })
 
     let readyUrl: string
     try {
-      readyUrl = await waitForReadyUrl(proc)
+      readyUrl = await waitForReadyUrl(proc, READY_TIMEOUT_MS)
     } catch (error) {
-      // A quit requested during boot (stopChild already in flight) SIGTERMs
-      // this same child, which surfaces here as a rejection; that is the
-      // shutdown already in progress, not a boot failure, so it gets no dialog.
-      if (stopping !== undefined) return
-      dialog.showErrorBox('DeepSeek Harness failed to start', error instanceof Error ? error.message : String(error))
-      app.quit()
+      if (quitting) return
+      reportFatal('DeepSeek Harness failed to start', error instanceof Error ? error.message : String(error))
       return
     }
+    console.log(`dsh electron shell: launcher ready at ${readyUrl}`)
 
     proc.on('exit', (code) => {
-      if (stopping !== undefined) return
-      dialog.showErrorBox('DeepSeek Harness stopped unexpectedly', `The web server exited with code ${String(code)}.`)
-      app.quit()
+      if (quitting) return
+      reportFatal('DeepSeek Harness stopped unexpectedly', `The web server exited with code ${String(code)}.`)
     })
 
     const window = new BrowserWindow(windowOptions())
     mainWindow = window
     window.once('closed', () => { mainWindow = undefined })
+
+    // Rendered agent/model output is not fully trusted content: deny popups
+    // (open them in the OS browser instead) and keep top-level navigation on
+    // the loaded dsh web origin, sending anything else to the OS browser too.
+    window.webContents.setWindowOpenHandler((details) => {
+      void shell.openExternal(details.url)
+      return { action: 'deny' }
+    })
+    window.webContents.on('will-navigate', (event, url) => {
+      if (isSameOrigin(url, readyUrl)) return
+      event.preventDefault()
+      void shell.openExternal(url)
+    })
+
+    if (pendingFocus) {
+      pendingFocus = false
+      window.focus()
+    }
+
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(app.name, {
       reload: () => { window.webContents.reload() },
       openConfig,
@@ -141,8 +128,26 @@ if (!app.requestSingleInstanceLock()) {
     await window.loadURL(readyUrl)
   }
 
+  // Node's default disposition for SIGTERM/SIGINT is immediate termination,
+  // which would bypass before-quit entirely and orphan the launcher child
+  // (child_process does not propagate signals to an orphan on parent exit).
+  // Routing both through app.quit() keeps a process-level stop (a supervisor,
+  // `pkill`, or a terminal Ctrl+C) on the same graceful-drain path as the
+  // window/menu-driven quit — matching the CLI's own SIGINT/SIGTERM handling
+  // (apps/cli/reference/README.md).
+  process.on('SIGTERM', () => { app.quit() })
+  process.on('SIGINT', () => { app.quit() })
+
   app.on('second-instance', () => {
-    if (mainWindow === undefined) return
+    if (mainWindow === undefined) {
+      // Still booting: no window to focus yet. Bring the app forward now and
+      // focus the window itself as soon as boot() creates one, so "a second
+      // launch focuses the window" holds for the whole multi-second boot
+      // window, not only after it succeeds.
+      pendingFocus = true
+      app.focus({ steal: true })
+      return
+    }
     mainWindow.restore()
     mainWindow.focus()
   })
@@ -166,7 +171,6 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(boot).catch((error: unknown) => {
-    console.error('dsh electron shell: fatal error during boot', error)
-    app.quit()
+    reportFatal('DeepSeek Harness crashed during startup', error instanceof Error ? error.message : String(error))
   })
 }

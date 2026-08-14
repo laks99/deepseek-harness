@@ -20,15 +20,28 @@ pnpm run demo:mac
 
 `pnpm run demo:mac` 会运行 `pnpm --dir apps/electron start`，后者运行 `electron .`。Electron 的主进程无法直接执行 TypeScript，因此本包的 `main` 入口 `bootstrap.mjs` 会在加载 `main.ts` 之前，以进程内方式注册 `tsx` 的 ESM 加载器钩子——具体为何与 CLI 及其测试所用的 `node --import tsx/esm` 调用方式不同，请参见 `bootstrap.mjs` 中的注释。
 
+### 安装故障排查：`Electron failed to install correctly`
+
+如果 `pnpm run demo:mac` 一启动就报错 `Error: Electron failed to install correctly, please delete node_modules/electron and try installing again`，说明 postinstall 下载二进制文件时，在本地 `@electron/get` 缓存（macOS 上是 `~/Library/Caches/electron`）中留下了一个被截断的 zip 文件。`install.js` 会直接信任已缓存的压缩包，不会重新校验，因此每次重新运行都会静默复用这个被截断的文件，并以退出码 0 结束，但从未写入 `dist/version` 或 `path.txt`——而这两个文件正是 Electron 自身加载器所需要的，也正是该错误信息所指出的症状。请清除缓存条目并重新安装：
+
+```sh
+rm -rf ~/Library/Caches/electron
+pnpm --dir apps/electron install
+```
+
 ## 状态
 
 未签名的开发者外壳，仅支持 macOS。没有代码签名身份，没有公证，也没有已打包的 `.app` 可分发产物——只能通过 `electron .` 从源码检出运行。
 
+## 安全
+
+该窗口加载的是一个实时、面向网络的 `dsh web` 页面，其中包含渲染出的 agent/模型输出，这些内容并非完全可信。`windowOptions()` 禁用了 Node 集成、隔离了 preload 上下文，并启用了 Chromium 的渲染器沙箱（见"测试"一节）。`main.ts` 还会拒绝所有 `window.open` 式弹窗（转而通过 `shell.openExternal` 在系统浏览器中打开目标），并将顶层页面导航限制在已加载的 `dsh web` 源上——页面自身的 `loadURL` 调用不受该同源检查约束，因为只有在此之后的页内导航（点击链接、脚本设置 `location.href`）才可能指向别处。任何其他源同样会在系统浏览器中打开，而不会替换外壳窗口的内容。
+
 ## 测试
 
-`src/launch.ts` 以纯函数形式承载这个外壳所做的每一个决策（就绪行解析、启动器派生命令、窗口与菜单配置），并配有单元测试——`pnpm vitest run apps/electron` 对它们的语句/行/函数覆盖率均达到 100%。`main.ts` 只是把这些辅助函数接入 Electron 生命周期事件，自身不携带任何需要单独做单元测试的逻辑。
+`src/launch.ts` 以纯函数形式承载这个外壳所做的每一个决策（就绪行解析、启动器派生命令、等待并停止启动器子进程、同源导航检查、窗口与菜单配置），并配有单元测试——`pnpm vitest run apps/electron` 对它们的语句/分支/行/函数覆盖率均达到 100%。`main.ts` 只是把这些辅助函数接入 Electron 生命周期事件，自身不携带任何需要单独做单元测试的逻辑。
 
-真正打开一个窗口（即 `pnpm run demo:mac` 启动冒烟测试）需要真实的显示器和已下载的 Electron 二进制文件，因此它**不属于**任何自动化关卡——修改 `main.ts` 或窗口／菜单相关辅助函数后，请手动验证。辅助函数的单元测试才是本包在 CI 中可验证的部分。
+真正打开一个窗口（即 `pnpm run demo:mac` 启动冒烟测试）需要真实的显示器和已下载的 Electron 二进制文件，因此它**不属于**任何自动化关卡——修改 `main.ts` 或窗口／菜单相关辅助函数后，请手动验证：确认启动器子进程出现在进程列表中、其端口能响应 HTTP 请求、存在一个 `Electron Helper (Renderer)` 进程，并且向 Electron 进程发送 `SIGTERM` 会在其五秒优雅关闭窗口内让整棵进程树（包括启动器子进程——普通 `child_process` 不会在父进程退出时向孤儿进程传播信号）一并退出。辅助函数的单元测试才是本包在 CI 中可验证的部分。
 
 ## 已知局限与后续工作
 

@@ -8,5 +8,8 @@
     "main.ts",
     "src",
     "tests"
+  ],
+  "references": [
+    { "path": "../../packages/util/home-paths" }
   ]
 }
