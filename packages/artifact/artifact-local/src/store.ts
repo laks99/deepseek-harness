@@ -64,7 +64,7 @@ function ensureArtifactId(value: string): ArtifactId {
 /** Longest display name kept, in UTF-16 units. */
 const MAX_NAME_LENGTH = 255
 
-/** Locale-independent grapheme splitter; a display name is bounded, not collated. */
+/** Default-locale grapheme splitter; grapheme granularity is not locale-sensitive, so a display name is bounded, not collated. */
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 /**
@@ -245,6 +245,13 @@ export async function saveArtifactFile(root: string, input: SaveArtifact, maxArt
   const dir = join(root, artifactId)
   const staging = join(root, STAGING_DIR_NAME)
   try {
+    // A versioning request that names no stored artifact is refused before any
+    // directory is created, so a refusal leaves no residue for `list` to find
+    // later. Nothing races this read: an identifier only ever names a stored
+    // artifact once it has one, and nothing in this store ever removes one.
+    if (input.artifactId !== undefined && (await readMeta(dir, artifactId)) === undefined) {
+      throw new ArtifactError('Artifact identifier names no stored artifact to version.', 'ARTIFACT_NOT_FOUND')
+    }
     // The lock is a sibling of the record, so the artifact directory exists
     // before a contender can take it.
     await ensurePrivateDirectory(root)
@@ -252,12 +259,11 @@ export async function saveArtifactFile(root: string, input: SaveArtifact, maxArt
     await ensurePrivateDirectory(staging)
     await syncDirectory(root)
     return await withFileLock(join(dir, META_FILE_NAME), async () => {
-      const previous = await readMeta(dir, artifactId)
-      if (input.artifactId !== undefined && previous === undefined) {
-        throw new ArtifactError('Artifact identifier names no stored artifact to version.', 'ARTIFACT_NOT_FOUND')
-      }
       // A minted identifier is 128 random bits, so `previous` is absent on that
-      // path; the fold keeps one expression for both.
+      // path; a versioning request was already proved above to name a stored
+      // artifact, and nothing in this store ever removes one, so `previous` is
+      // never absent here. The fold keeps one expression for both paths.
+      const previous = await readMeta(dir, artifactId)
       const version = (previous?.version ?? 0) + 1
       await publishFile(staging, dir, `${version}${EXTENSIONS[input.mediaType]}`, input.text)
       // The body's entry must reach storage before the record naming it is

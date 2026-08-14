@@ -312,7 +312,7 @@ Required for `SurfaceEventType` events — every message-producing event must de
 
 Only `assistant/message` may carry a present empty `sourceEventSeqs`; when the field is absent, the event does not record which earlier events produced the message, and the provider may still have emitted chunks.
 
-### `LogIntent` — the parameter to a log-only `session.append()`
+### `LogIntent` — the parameter to `session.append()` for a log-only event
 
 ```ts type-equiv
 /**
@@ -333,7 +333,7 @@ interface LogIntent {
 }
 ```
 
-Accepted only on non-surface types, and optional there: an appended log event is required-on-read unless its producer marks it. A surface event takes a `SurfaceIntent` instead and cannot be marked at all, which is the correct asymmetry — an event that produces a model message is never safe for a reader to skip.
+Accepted only on non-surface types, and optional there: an appended log event is required-on-read unless its producer marks it. A surface event takes a `SurfaceIntent` instead and cannot be marked at all, which is the correct asymmetry — an event that produces a model message is never safe for a reader to skip. `@deepseek-ai/dsh-approval-auto`'s `approval/auto-review` audit record is the first producer to set it, and `artifact/saved` is its second.
 
 ### `SessionSurface` — the live readonly surface projection
 

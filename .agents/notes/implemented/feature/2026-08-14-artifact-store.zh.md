@@ -56,7 +56,7 @@ seam 的不变式伴随插件断言的是 seam 所拥有的关系：在同一个
 
 **让 `list()` 跳过记录不可读的产物。** 否决：悄悄变短的列表会被读成工作被删除了，这比一次点名指出损坏的响亮失败更糟。
 
-**用 `writeFileAtomic` 而不是自行实现的暂存写入来发布。** 就正文与记录而言否决，但其同包的 `withFileLock` 则直接采用。`writeFileAtomic` 明确把崩溃持久性列为范围之外，并为此带有 `TODO(settings-atomic-durability)`：它既不 fsync 文件，也不 fsync 父目录。而本存储的整个正确性论证正是一个 fsync 顺序——正文先持久化、记录**再**提交——采用它会悄悄丢掉这套布局存在的意义所在的那条保证。它还把临时文件写在目标文件的同级位置，这会把不完整文件放进 `list` 与 `read` 会扫描的产物目录，而不是放在单独的暂存目录。为它增加 fsync 也在此处被视为越界：它由 settings 与 credentials 的写入方共享，各自的持久性取舍应由它们自己决定。
+**用 `writeFileAtomic` 而不是自行实现的暂存写入来发布。** 就正文与记录而言否决，但其同包的 `withFileLock` 则直接采用。`writeFileAtomic` 明确把崩溃持久性列为范围之外，并为此带有 `TODO(settings-atomic-durability)`：它既不 fsync 文件，也不 fsync 父目录。而本存储的整个正确性论证正是一个 fsync 顺序——正文先持久化、记录**再**提交——采用它会悄悄丢掉这套布局存在的意义所在的那条保证。为它增加 fsync 也在此处被视为越界：它由 settings 与 credentials 的写入方共享，各自的持久性取舍应由它们自己决定。
 
 **开放式的 `ArtifactErrorCode` 联合类型（`| (string & {})`）。** 否决：这七个码命名的都是与存储介质无关的条件，远程 provider 失败的理由完全相同；开放式联合类型会永久剥夺每个消费方做穷尽 switch 的能力。新增第八个是 seam 的决定。
 

@@ -159,7 +159,11 @@ describe('local artifact storage', () => {
 
   it('refuses to version an identifier that names no stored artifact', async () => {
     const dir = await root()
+    const first = await saveHtml(dir, 'one')
+
     await expect(saveHtml(dir, 'text', ArtifactId('z'.repeat(25)))).rejects.toMatchObject({ code: 'ARTIFACT_NOT_FOUND' })
+    // A refused version creates no directory for a later `list` to find.
+    expect((await readdir(dir)).sort()).toEqual([STAGING_DIR_NAME, first.artifactId].sort())
   })
 
   it('refuses to read an artifact that was never saved', async () => {

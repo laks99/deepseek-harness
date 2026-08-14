@@ -25,6 +25,8 @@ The tool registers under `ctx.inject(['artifactStore'], …)`, so it exists only
 
 The result line carries a URL only when the composition serves artifacts over HTTP. The tool reads the optional `webServer` service at CALL time — not at registration — because the port is known only after the server binds and because the same tool must work unchanged in a headless composition. The URL is the loopback address the Web surface prints (`http://127.0.0.1:<port>/api/artifact/<id>`), and it always resolves to the artifact's latest version.
 
+What opens there is sandboxed and, for one media type, not a page at all. The route's `Content-Security-Policy` lists only `allow-scripts` in its `sandbox` directive (full policy in the [apiproxy README](../../host/apiproxy)), so a link, a form, or a download the document tries to trigger does nothing — there is no `allow-forms`, `allow-popups`, `allow-top-navigation`, or `allow-downloads`. `text/markdown` is served under its own content type with `X-Content-Type-Options: nosniff`, and browsers have no renderer for that type, so a markdown artifact downloads instead of opening; choose `text/html` when the user should read the document directly in the browser.
+
 ## Session record
 
 Each successful save appends one `artifact/saved` event ([declared by the seam](../artifact/README.md)) with `ignorable: true`, at the commit point: the version is durable by the time the record claims it was published. A refused save appends nothing. The artifact body itself stays in the store, so replay never re-admits its bytes into the model transcript.

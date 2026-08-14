@@ -46,7 +46,10 @@ const DESCRIPTION =
   + '`create` publishes a new document and returns its identifier; `update` publishes the next '
   + 'version of an existing one, replacing the whole text (there are no partial edits — send the '
   + 'complete document every call). Send only self-contained text: the document is displayed with '
-  + 'no network access, so inline every style and script and embed images as data URIs. '
+  + 'no network access, so inline every style and script and embed images as data URIs. Links, '
+  + 'forms, and downloads inside the document do not work, so do not rely on them. A markdown '
+  + 'document downloads instead of rendering in the browser; use text/html when the user should '
+  + 'read the page directly. '
   + 'The result is one line naming the published version and where the user can open it.'
 
 /** One published version, as the tool reports it to the model. */

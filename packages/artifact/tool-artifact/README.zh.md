@@ -25,6 +25,8 @@
 
 只有当组合通过 HTTP 对外提供产物时，结果行才带 URL。工具在**调用时**读取可选的 `webServer` 服务，而不是在注册时读取：端口要等服务器绑定后才知道，而同一个工具在无服务器的 headless 组合中也必须原样工作。URL 就是 Web 界面打印的回环地址（`http://127.0.0.1:<port>/api/artifact/<id>`），且始终解析到该产物的最新版本。
 
+在那里打开的内容是沙箱化的，而且对其中一种媒体类型来说，根本不是一个页面。该路由 `Content-Security-Policy` 的 `sandbox` 指令里只列出了 `allow-scripts`（完整策略见 [apiproxy README](../../host/apiproxy)），因此文档试图触发的链接、表单或下载都不会起作用——没有 `allow-forms`、`allow-popups`、`allow-top-navigation`，也没有 `allow-downloads`。`text/markdown` 以自己的内容类型提供，并带有 `X-Content-Type-Options: nosniff`，而浏览器没有该类型的渲染器，因此 markdown 产物会下载而不是打开；需要让用户直接在浏览器里阅读文档时，请选择 `text/html`。
+
 ## 会话记录
 
 每次保存成功都会在提交点追加一条带 `ignorable: true` 的 `artifact/saved` 事件（[由 seam 声明](../artifact/README.md)）：当记录声称版本已发布时，该版本已经持久化。被拒绝的保存不追加任何记录。产物正文本身留在存储中，因此回放绝不会把它的字节重新引入模型的对话记录。

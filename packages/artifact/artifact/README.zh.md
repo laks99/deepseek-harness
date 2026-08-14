@@ -29,4 +29,4 @@ seam 拥有标识、`ARTIFACT_MEDIA_TYPES` 词汇与 `artifact/saved` 日志事�
 - **没有垃圾回收或保留策略**：不存在让已存产物过期的机制，因为已恢复和 fork 后的会话可能引用生产会话已不再拥有的版本链。
 - **仅支持文本媒体**：`ARTIFACT_MEDIA_TYPES` 只接受查看方可直接渲染的 UTF-8 文本；图片、PDF 和归档文件需要能识别容器格式的生命周期，本 seam 未作定义。
 - **没有远程 provider**：唯一的实现存储在宿主文件系统上，因此查看方运行在别处的部署需要先有第二个 `ArtifactStore`，产物才可达。
-- **尚无对外提供服务的接口**：seam 返回的是记录和文本，绝不是 URL；目前还没有任何东西能把已存产物变成浏览器可以打开的内容。
+- **尚无对外提供服务的接口**：seam 返回的是记录和文本，绝不是 URL；把它提供给浏览器由 apiproxy/carrier Consumer 拥有（见[产物存储 Consumers 一节](../../../docs/subsystems/artifact-store.md#consumers)）。

@@ -29,4 +29,4 @@ No direct invalidation; a Consumer that puts an artifact reference into a reques
 - **No garbage collection or retention** — nothing expires a stored artifact, because resumed and forked sessions may reference a version chain the producing session no longer owns.
 - **Text media only** — `ARTIFACT_MEDIA_TYPES` admits UTF-8 text a viewer renders directly; images, PDFs, and archives need a container-aware lifecycle this seam does not define.
 - **No remote provider** — the only implementation stores on the host filesystem, so a deployment whose viewer runs elsewhere needs a second `ArtifactStore` before an artifact is reachable.
-- **No serving surface** — the seam returns records and text, never a URL; nothing yet turns a stored artifact into something a browser can open.
+- **No serving surface** — the seam returns records and text, never a URL; serving one to a browser is owned by the apiproxy/carrier Consumers (see the [artifact-store Consumers section](../../../docs/subsystems/artifact-store.md#consumers)).
