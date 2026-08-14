@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {
+      "op": "prompt",
+      "text": "Write the release notes for the artifact tool as a markdown document I can open, then tell me where it is."
+    }
+  ]
+}

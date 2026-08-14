@@ -94,6 +94,15 @@
     - id: plugin-inventory
       name: '@deepseek-ai/dsh-host-plugin-inventory'
 
+    # Named, versioned text deliverables (packages/artifact/artifact-local,
+    # owner-private files below DSH_HOME). Host-plane: the API gateway's
+    # `GET /api/artifact/<id>` route resolves this service on the host, so a
+    # per-session realm would leave every browser request unserved. The
+    # model-facing `artifact` tool is a preset row (agent-presets/*/agent.cordis.yml),
+    # like every other tool below. Store defaults apply (4 MiB per version).
+    - id: artifact-local
+      name: '@deepseek-ai/dsh-artifact-local'
+
     # The API gateway: the transport-agnostic dispatch face every client shape
     # shares. The base layer's agent-default-model service owns the default model.
     - id: api-gateway

@@ -2,7 +2,7 @@
 
 [English](artifact-store.md) | 中文
 
-产物存储 seam 是一个[能力 seam](../glossary.md#capability-seam)：它以稳定标识保存有名称、带版本的文本交付物，供查看方之后定位。当前有两个包：Service Definition（[dsh-artifact](../../packages/artifact/artifact)，`ctx.artifactStore`）与一个 Service Provider（[dsh-artifact-local](../../packages/artifact/artifact-local)，位于 `DSH_HOME` 之下、仅所有者可访问的带版本文件）。拆成两个包是有意为之：预计第二个 provider 是远程对象存储，第三个角色是负责发布并对外提供产物的 Consumer。
+产物存储 seam 是一个[能力 seam](../glossary.md#capability-seam)：它以稳定标识保存有名称、带版本的文本交付物，供查看方之后定位。当前有三种角色：Service Definition（[dsh-artifact](../../packages/artifact/artifact)，`ctx.artifactStore`）、一个 Service Provider（[dsh-artifact-local](../../packages/artifact/artifact-local)，位于 `DSH_HOME` 之下、仅所有者可访问的带版本文件），以及两个 Consumer——面向模型的 `artifact` 工具，和把产物提供给查看方的路由（§ Consumers）。Service Definition 与 provider 分成两个包，是因为预计第二个 provider 是远程对象存储。
 
 产物既不是[附件](attachment.md)，也不是 [spill](spill.md)。附件是模型消费的不可变二进制数据；spill 是模型按定位信息取回的过大工具输出。产物是模型**产出**给人看的交付物：带名称、媒体类型，以及一条能在被改写后继续保留的版本链的文本。
 
@@ -83,7 +83,7 @@ interface ArtifactSavedEventData {
 }
 ```
 
-`artifact/saved` 是仅存在于日志、非 surface 的事件，并在信封中标记为 `ignorable`：丢失它不会改变日志其余部分的重建结果。每条记录命名的是被发布的那个版本，而不是产物的当前状态，因此读取方需要按 `artifactId` 折叠出最大的 `version`，才能知道查看方会看到什么。正文本身留在存储中，所以重放日志绝不会把产物字节重新引入模型 transcript。事件由 seam 声明；追加它的工具是另一个 Consumer。
+`artifact/saved` 是仅存在于日志、非 surface 的事件，并在信封中标记为 `ignorable`：丢失它不会改变日志其余部分的重建结果。每条记录命名的是被发布的那个版本，而不是产物的当前状态，因此读取方需要按 `artifactId` 折叠出最大的 `version`，才能知道查看方会看到什么。正文本身留在存储中，所以重放日志绝不会把产物字节重新引入模型 transcript。事件由 seam 声明；[dsh-tool-artifact](../../packages/artifact/tool-artifact) 是它唯一的生产者，每次保存成功追加一条记录。
 
 ## 失败
 
@@ -113,6 +113,14 @@ type ArtifactErrorCode =
   /** The backend refused or failed the write; no new version became visible. */
   | 'ARTIFACT_WRITE_FAILED'
 ```
+
+## Consumers
+
+[dsh-tool-artifact](../../packages/artifact/tool-artifact) 是发布方 Consumer：面向模型的 `artifact` 工具，带 `create` 与 `update` 两个命令，仅在挂载了存储时注册。一次调用保存一个版本、追加 `artifact/saved` 记录，并只用一行回复模型——组合通过 HTTP 提供产物时是 `Artifact <name> v<version>: <url>`，否则是 `Artifact <name> v<version> saved (id <artifactId>)`。文档本身绝不回到模型那里，因此发布一份大交付物只在承载它的那次请求上产生开销，之后不再产生。
+
+API 网关（[dsh-host-apiproxy](../../packages/host/apiproxy)）是服务方 Consumer：`GET /api/artifact/<id>` 以记录自身的媒体类型、`X-Content-Type-Options: nosniff` 以及固定的 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'` 返回最新版本的确切存储字节。由模型撰写的标记是从 harness 源提供的，因此 sandbox 指令会把页面放进不透明源——没有同源存储、cookie，也无法调用网关——其余指令则让自包含页面照常工作，并且完全无法访问任何网络目标。可选的 `?version=<n>` 声明调用方期望的版本；由于读取采用最新版优先，指定其他版本会返回 404，而不是返回另一批字节。该路由位于共享的 `/api` 浏览器信任栅栏之后，并且刻意不属于仅回环的特权集合：产物本就是供人打开的。
+
+这两个角色保持分离，因为它们回答的是不同的问题。工具决定模型可以发布什么、又能得知什么；路由决定浏览器可以执行什么。只存不发（headless 组合挂载工具但不带服务器）与只看不发，都是完整的组合。
 
 ## 本地 provider
 

@@ -2,7 +2,7 @@
 
 English | [中文](artifact-store.zh.md)
 
-The artifact storage seam — a [capability seam](../glossary.md#capability-seam) that keeps a named, versioned text deliverable under a stable identity so a viewer can address it later. Two packages ship today: the Service Definition ([dsh-artifact](../../packages/artifact/artifact), `ctx.artifactStore`) and one Service Provider ([dsh-artifact-local](../../packages/artifact/artifact-local), owner-private versioned files below `DSH_HOME`). The split into two packages is deliberate: a remote object store is the anticipated second provider, and a Consumer that publishes and serves artifacts is the anticipated third role.
+The artifact storage seam — a [capability seam](../glossary.md#capability-seam) that keeps a named, versioned text deliverable under a stable identity so a viewer can address it later. Three roles ship today: the Service Definition ([dsh-artifact](../../packages/artifact/artifact), `ctx.artifactStore`), one Service Provider ([dsh-artifact-local](../../packages/artifact/artifact-local), owner-private versioned files below `DSH_HOME`), and two Consumers — the model-facing `artifact` tool and the route that serves one to a viewer (§ Consumers). The Service Definition and provider are separate packages because a remote object store is the anticipated second provider.
 
 An artifact is not an [attachment](attachment.md) and not a [spill](spill.md). An attachment is immutable binary the model consumes; a spill is oversized tool output the model retrieves by locator. An artifact is a deliverable the model *produces* for a person: text with a name, a media type, and a version chain that survives being rewritten.
 
@@ -83,7 +83,7 @@ interface ArtifactSavedEventData {
 }
 ```
 
-`artifact/saved` is a log-only, non-surface event marked `ignorable` in the envelope: losing it cannot change how the rest of the log reconstructs. Each record names the version that was published, not the artifact's current state, so a reader folds the highest `version` per `artifactId` to learn what a viewer would show. The body itself stays in the store, so replaying the log never re-admits artifact bytes into the model transcript. The seam declares the event; the tool that appends it is a separate Consumer.
+`artifact/saved` is a log-only, non-surface event marked `ignorable` in the envelope: losing it cannot change how the rest of the log reconstructs. Each record names the version that was published, not the artifact's current state, so a reader folds the highest `version` per `artifactId` to learn what a viewer would show. The body itself stays in the store, so replaying the log never re-admits artifact bytes into the model transcript. The seam declares the event; [dsh-tool-artifact](../../packages/artifact/tool-artifact) is its only producer, appending one record per successful save.
 
 ## Failures
 
@@ -113,6 +113,14 @@ type ArtifactErrorCode =
   /** The backend refused or failed the write; no new version became visible. */
   | 'ARTIFACT_WRITE_FAILED'
 ```
+
+## Consumers
+
+[dsh-tool-artifact](../../packages/artifact/tool-artifact) is the publishing Consumer: the model-facing `artifact` tool with `create` and `update` commands, registered only while a store is mounted. One call saves one version, appends the `artifact/saved` record, and answers the model with a single line — `Artifact <name> v<version>: <url>` where the composition serves artifacts over HTTP, and `Artifact <name> v<version> saved (id <artifactId>)` where it does not. The document itself never returns to the model, so publishing a large deliverable costs the request that carried it and nothing after.
+
+The API gateway ([dsh-host-apiproxy](../../packages/host/apiproxy)) is the serving Consumer: `GET /api/artifact/<id>` answers the latest version's exact stored bytes under the record's media type, `X-Content-Type-Options: nosniff`, and a fixed `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'`. Model-authored markup is served from the harness origin, so the sandbox directive drops the page into an opaque origin — no same-origin storage, cookies, or gateway calls — while the rest keeps a self-contained page working and reaching no network target. An optional `?version=<n>` states the version the caller expects; since reads are latest-wins, a pin naming any other version answers 404 rather than different bytes. The route sits behind the shared `/api` browser-trust fence and is deliberately not loopback-privileged: an artifact is meant to be opened.
+
+The two roles stay apart because they answer different questions. The tool decides what a model may publish and what it learns back; the route decides what a browser may execute. A store that never serves (the headless composition mounts the tool without a server) and a viewer that never publishes are both complete compositions.
 
 ## The local provider
 

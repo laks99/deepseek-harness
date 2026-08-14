@@ -51,7 +51,10 @@ import {
   type SessionLogExportReady,
   type SessionLogCompressionLevel,
 } from './session-export.ts'
+import { artifactErrorResponse, artifactResponse } from './artifact-download.ts'
 import type { SessionRawArtifact } from '@deepseek-ai/dsh-session-persistence'
+// The Context merge resolves `ctx.get('artifactStore')` to the artifact backend.
+import type { StoredArtifact } from '@deepseek-ai/dsh-artifact'
 import {
   SESSION_SEARCH_RESULT_LIMIT,
   SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
@@ -3690,6 +3693,29 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
           },
         )
+      },
+
+      async artifact(request, signal) {
+        const store = ctx.get('artifactStore')
+        if (store === undefined) {
+          return new Response('artifact serving is unavailable: no artifact store service is mounted', { status: 500 })
+        }
+        let stored: StoredArtifact
+        try {
+          stored = await store.read(request.artifactId)
+        } catch (error: unknown) {
+          signal.throwIfAborted()
+          return artifactErrorResponse(error)
+        }
+        // The seam's read takes no signal, so cancellation is observed here:
+        // a caller that went away gets cancellation, not a served body.
+        signal.throwIfAborted()
+        // The seam reads latest-wins, so a pin naming an earlier version can
+        // only be answered with bytes the caller did not ask for.
+        if (request.version !== undefined && request.version !== stored.version) {
+          return new Response('artifact not found', { status: 404 })
+        }
+        return artifactResponse(stored)
       },
     },
 
