@@ -354,7 +354,12 @@ describe('headless stream-json snapshots', () => {
       tsconfigPath,
       expectedExitCode: 1,
     })
-    expect(result.stdout).toBe('')
+    // Loader activation fails before any Agent exists, so there are no event
+    // frames to precede it — the empty result frame is the stream's only line,
+    // proving the failure path terminates the stream like every other path.
+    const records = parseJsonl(result.stdout)
+    expect(records.slice(0, -1).every(record => record.type === 'event')).toBe(true)
+    expect(records.at(-1)).toEqual({ type: 'result', finalResponse: '', turnEnd: null })
     await expect(result.stderr).toMatchFileSnapshot(startupFailureExpected)
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 

@@ -386,6 +386,34 @@ describe('headless runner', () => {
     await ctx.fiber.dispose()
   })
 
+  it('still writes the empty result frame in stream-json mode when the tree is disposed during Loader settlement', async () => {
+    const ctx = new Context()
+    let exited = false
+    let out = ''
+    internals.stdout = { write: (chunk: string) => { out += chunk; return true } }
+    internals.stderr = { write: () => true }
+    ctx.provide('appExit', () => { exited = true })
+    const services = ctx.plugin((child: Context) => {
+      child.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'p', model: 'm' }) } as never)
+      child.provide('sessions', {} as never)
+      child.provide('agents', {} as never)
+    })
+    await services
+    let release: () => void
+    const settlement = new Promise<void>((resolve) => { release = resolve })
+    ctx.provide('loader', { await: () => settlement } as never)
+    apply(ctx, { task: 't', outputFormat: 'stream-json' })
+    await services.dispose()
+    release!()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    // Abandonment does not request an exit (unchanged from the text-mode
+    // case above) — whatever else is tearing the process down owns that —
+    // but a consumer blocking on the result frame must not hang either way.
+    expect(exited).toBe(false)
+    expect(frames(out)).toEqual([{ type: 'result', finalResponse: '', turnEnd: null }])
+    await ctx.fiber.dispose()
+  })
+
   it('fails loud without the launcher-provided exit request', () => {
     const ctx = new Context()
     expect(() => { apply(ctx, { task: 't', outputFormat: 'text' }) }).toThrow('must provide ctx.appExit')

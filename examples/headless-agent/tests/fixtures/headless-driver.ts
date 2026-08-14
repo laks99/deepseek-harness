@@ -20,15 +20,18 @@ if (configPath === undefined || taskParts.length === 0 || taskParts.every(part =
 }
 
 const uninstallFailLoud = installFailLoud(NAME)
+// Created before the try so a boot-time throw still reaches a writer to
+// terminate: the same "every path terminates the stream" promise the shipped
+// runner's own fail() keeps (packages/bundle/headless/src/index.ts).
+const writer = createStreamJsonWriter({
+  stdout: process.stdout,
+  stderr: process.stderr,
+  exit: (code: number) => { process.exitCode = code },
+})
 let ctx: Context | undefined
 try {
   loadEnv(NAME)
   ctx = await boot(NAME, resolveConfigPath(configPath, undefined))
-  const writer = createStreamJsonWriter({
-    stdout: process.stdout,
-    stderr: process.stderr,
-    exit: (code: number) => { process.exitCode = code },
-  })
   let turnEnd: StreamJsonResult['turnEnd'] = null
   const result = await runFixtureTurn(ctx, {
     task: taskParts.join(' '),
@@ -39,6 +42,7 @@ try {
   })
   writer.result({ finalResponse: result.output, turnEnd })
 } catch (error: unknown) {
+  writer.result({ finalResponse: '', turnEnd: null })
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   process.exitCode = 1
 } finally {

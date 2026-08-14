@@ -74,6 +74,13 @@ interface SdkScenario {
    */
   recorded?: boolean
   /**
+   * Whether replay is driven by a hand-written `replay.override.json` sidecar
+   * (`hydrateReplayOverride`) instead of the script derived from
+   * `session.jsonl` — the cases a fixture cannot express, like `hang`.
+   * Defaults to false.
+   */
+  overridden?: boolean
+  /**
    * Abandon the run once the replay adapter writes this cwd-relative marker.
    * `llm-replay`'s `hang` entry writes it after its prefix chunks reach the
    * loop and before it waits for cancellation, which is what makes the abort
@@ -119,6 +126,7 @@ const SCENARIOS: SdkScenario[] = [
     sessionId: 'sdk-snapshot-cancel',
     children: 0,
     recorded: false,
+    overridden: true,
     cancelOnReadyFile: '.dsh-snapshot-stream-ready',
   },
   {
@@ -240,8 +248,8 @@ async function hydrateReplayFixtures(scenario: SdkScenario, cwd: string): Promis
 
 /** The scenario's replay sidecar, hydrated beside its fixtures, or `undefined`. */
 async function hydrateReplayOverride(scenario: SdkScenario, cwd: string): Promise<string | undefined> {
+  if (scenario.overridden !== true) return undefined
   const source = join(snapshotsDir, scenario.name, 'replay.override.json')
-  if (!existsSync(source)) return undefined
   const destination = join(cwd, '.replay-fixtures', basename(source))
   await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
   return destination
@@ -357,6 +365,11 @@ async function runScenario(scenario: SdkScenario): Promise<{
       ...scenario.cancelOnReadyFile === undefined ? {} : { signal: abandon.signal },
     })
     if (scenario.cancelOnReadyFile !== undefined) {
+      // If the marker never appears, this throws before `running` settles;
+      // the `finally` block's `harness.close()` then rejects it with
+      // `TransportClosedError`. Absorb that here so the real timeout error is
+      // what the test reports, not a race with an unhandled rejection.
+      running.catch(() => {})
       await waitForWorkspaceFile(cwd, scenario.cancelOnReadyFile)
       abandon.abort()
     }

@@ -17,9 +17,9 @@ Loader 结算后，runner 读取共享的 [`ctx.agentDefaultModel`](../../core/a
 {"type":"result","finalResponse":"the tests pass","turnEnd":"completed"}
 ```
 
-`event` 帧原样承载 session 日志信封（[`dsh-session`](../../core/session/README.md)），因此读取方对该流和对持久化日志使用同一套解析。`finalResponse` 就是 `text` 模式会打印的文本，`turnEnd` 是最终 `turn/end` 的 reason kind——区间内没有结束任何 turn 时为 `null`。两种格式的退出码与 stderr 完全一致。
+`event` 帧原样承载 session 日志信封（[`dsh-session`](../../core/session/README.md)），因此读取方对该流和对持久化日志使用同一套解析。`finalResponse` 就是 `text` 模式会打印的文本，`turnEnd` 是最终 `turn/end` 的 reason kind——区间内没有结束任何 turn 时为 `null`。两种格式的退出码与 stderr 完全一致，下文的帧写入失败除外——那种情况只有 `stream-json` 才会出现。
 
-运行在产出结果之前失败时，该流依然会被终止：写出 `{"type":"result","finalResponse":"","turnEnd":null}`，把原因报到 stderr，并以 1 退出。因此，阻塞等待 result 帧的消费方在任何路径上都会解除阻塞。
+运行在产出结果之前失败时，该流依然会被终止：写出 `{"type":"result","finalResponse":"","turnEnd":null}`，把原因报到 stderr，并以 1 退出。因此，阻塞等待 result 帧的消费方在任何路径上都会解除阻塞。`turnEnd: null` 因此有两种成因——区间内没有结束任何 turn 的正常完成，以及这条失败路径——二者都以 1 退出；区分它们的是 stderr：前者为空，后者是失败信息。
 
 某一帧无法序列化或无法写出是唯一的例外，而且它属于硬失败而非缺口：runner 将其报到 stderr、以 1 退出，并不再写出任何帧（也包括 result 帧），因此读取方不会看到 `seq` 出现空洞，也不会看到比丢失事件“活得更久”的 result 帧。
 
@@ -37,4 +37,4 @@ Loader 结算后，runner 读取共享的 [`ctx.agentDefaultModel`](../../core/a
 - **`ctx.appExit` 由启动器持有**：在 `dsh` 启动器之外启动 headless profile 会在激活时明确报错，直到宿主提供该退出请求。
 - **`stream-json` 帧的稳定性等同于 session 日志**：`event` 帧就是一条 session 日志信封，因此该格式跟随 `SESSION_FORMAT_VERSION`，而后者在正式发布前不提供兼容性承诺。需要扛住日志格式变更的读取方应基于 `type` 分派并忽略未知成员。
 - **拆除阶段的事件不进入流**：观察器在 flush 屏障处即被释放，以保证没有任何内容能排在 result 帧之后。插件在树销毁期间追加的事件会进入持久化日志，但不会进入该流。
-- **强制退出可能截断该流**：关停期间的 `SIGINT`，或销毁超出启动器五秒宽限的情况，都会调用 `process.exit`，从而丢弃 stdout 中尚未写完的缓冲内容。整个 session 的帧远多于末尾一行文本的字节量，因此消费缓慢或被暂停的读取方是暴露面。有界的排空逻辑应属于启动器共享的关停控制器（每个 surface 都在用），而不属于本组合包。
+- **强制退出可能截断该流**：关停期间的 `SIGINT`，或销毁超出启动器五秒宽限的情况，都会调用 `process.exit`，从而丢弃 stdout 中尚未写完的缓冲内容。整个 session 的帧远多于末尾一行文本的字节量，因此消费缓慢或被暂停的读取方是暴露面。`SIGINT` 也是流式运行唯一的停止手段——一旦开始就没有其他方式能中断它——因此这是结束一次长时间运行的正常方式，而不只是罕见的竞态，也是唯一可能在没有 result 帧的情况下终止该流的路径。有界的排空逻辑应属于启动器共享的关停控制器（每个 surface 都在用），而不属于本组合包。

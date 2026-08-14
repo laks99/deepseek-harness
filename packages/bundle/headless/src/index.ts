@@ -111,7 +111,12 @@ async function run(ctx: Context, config: Config, io: HeadlessIo, stream: StreamJ
   const defaultModel = ctx.get('agentDefaultModel')
   const sessions = ctx.get('sessions')
   // Early process shutdown can dispose the tree while settlement is pending.
-  if (agents === undefined || defaultModel === undefined || sessions === undefined) return
+  // No Agent, and so no session, ever existed on this path, but a stream-json
+  // consumer blocking on the result frame must still unblock.
+  if (agents === undefined || defaultModel === undefined || sessions === undefined) {
+    stream?.result({ finalResponse: '', turnEnd: null })
+    return
+  }
 
   const sessionId = SessionId(`session-${randomUUID()}`)
   // Observe before the Agent exists: the session's opening events (permission
