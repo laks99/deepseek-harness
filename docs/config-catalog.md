@@ -2453,17 +2453,15 @@ export interface Config {
   /** Cap in bytes on the retained stderr tail quoted in `GH_FAILED` messages. */
   stderrMaxBytes?: number
   /**
-   * Whether `gh_pr_create` and `gh_pr_comment` ask for user approval before
-   * they run. Deployment-varying because the two calls publish to GitHub: an
-   * interactive product wants the prompt, while an automation whose authority
-   * to publish is established out of band cannot answer one. Defaults to true,
-   * and a composition with no approval channel turns the ask into a denial.
+   * Cap in bytes on a model-authored pull-request or comment body. The body
+   * reaches `gh` on stdin, so this bounds what one call publishes rather than
+   * the argument vector.
    */
-  requireApproval?: boolean
+  maxBodyBytes?: number
 }
 ```
 
-Source: [`packages/github/tool-github/src/index.ts:74`](../packages/github/tool-github/src/index.ts)
+Source: [`packages/github/tool-github/src/index.ts:78`](../packages/github/tool-github/src/index.ts)
 
 <a id="deepseek-aidsh-tool-goal"></a>
 

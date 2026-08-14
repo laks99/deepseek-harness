@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -50,7 +50,6 @@ const ralphConfigPath = fileURLToPath(new URL('../ralph.cordis.snapshot.yml', im
 // on macOS/Linux only; the tools' own behavior is pinned by the package's unit
 // suite on every platform.
 const runsGithubScenario = process.platform !== 'win32'
-const emptyPathDir = join(tmpdir(), 'dsh-snapshot-empty-path')
 const itGithub = it.skipIf(!runsGithubScenario)
 const githubScenarioDir = join(snapshotsDir, 'github-tools')
 const githubMissingScenarioDir = join(snapshotsDir, 'github-missing-gh')
@@ -966,40 +965,44 @@ describe('headless stream-json snapshots', () => {
     const prompt = await scenarioPrompt(githubMissingScenarioDir, 'github-missing-gh')
     const streamExpected = join(githubMissingScenarioDir, 'stream-json.expected.jsonl')
     let runCwd = ''
-    const result = await runLoaderSmoke({
-      label: 'github missing-gh headless stream-json snapshot',
-      tempDirPrefix: 'headless-snapshot-github-missing-',
-      binScript,
-      libBinScript: binScript,
-      configPath: githubConfigPath,
-      binArgs: [githubConfigPath, prompt],
-      tsconfigPath,
-      env: {
-        DSH_SNAPSHOT: 'replay',
-        DSH_SNAPSHOT_FILE: join(githubMissingScenarioDir, 'session.jsonl'),
-        DSH_SNAPSHOT_OVERRIDE: join(githubMissingScenarioDir, 'replay.override.json'),
-        // An empty PATH is what a host without `gh` looks like to the seam's
-        // lookup; the child itself is launched from an absolute Node path.
-        PATH: emptyPathDir,
-        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
-      },
-      prepare: async (cwd) => {
-        runCwd = cwd
-        await mkdir(emptyPathDir, { recursive: true })
-      },
-      inspect: async (cwd) => {
-        const logs = await persistedLogs(cwd)
-        const records = parseJsonl(logs[0]?.content ?? '')
-        const failures = records.filter(record => record.type === 'tool/result'
-          && (record.data as JsonObject | undefined)?.error !== undefined)
-        expect(failures).toHaveLength(1)
-        expect((failures[0]?.data as JsonObject | undefined)?.error).toMatchObject({ code: 'GH_NOT_INSTALLED' })
-      },
-    })
+    // An empty directory this scenario owns and removes, so a stale one can
+    // never leak a `gh` into the run that is supposed to find none.
+    const emptyPathDir = await mkdtemp(join(tmpdir(), 'dsh-snapshot-empty-path-'))
+    try {
+      const result = await runLoaderSmoke({
+        label: 'github missing-gh headless stream-json snapshot',
+        tempDirPrefix: 'headless-snapshot-github-missing-',
+        binScript,
+        libBinScript: binScript,
+        configPath: githubConfigPath,
+        binArgs: [githubConfigPath, prompt],
+        tsconfigPath,
+        env: {
+          DSH_SNAPSHOT: 'replay',
+          DSH_SNAPSHOT_FILE: join(githubMissingScenarioDir, 'session.jsonl'),
+          DSH_SNAPSHOT_OVERRIDE: join(githubMissingScenarioDir, 'replay.override.json'),
+          // An empty PATH is what a host without `gh` looks like to the seam's
+          // lookup; the child itself is launched from an absolute Node path.
+          PATH: emptyPathDir,
+          NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+        },
+        prepare: (cwd) => { runCwd = cwd },
+        inspect: async (cwd) => {
+          const logs = await persistedLogs(cwd)
+          const records = parseJsonl(logs[0]?.content ?? '')
+          const failures = records.filter(record => record.type === 'tool/result'
+            && (record.data as JsonObject | undefined)?.error !== undefined)
+          expect(failures).toHaveLength(1)
+          expect((failures[0]?.data as JsonObject | undefined)?.error).toMatchObject({ code: 'GH_NOT_INSTALLED' })
+        },
+      })
 
-    expect(result.stderr).toBe('')
-    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
-    if (refreshing) await writeFile(streamExpected, normalized)
-    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+      expect(result.stderr).toBe('')
+      const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+      if (refreshing) await writeFile(streamExpected, normalized)
+      expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+    } finally {
+      await rm(emptyPathDir, { recursive: true, force: true })
+    }
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

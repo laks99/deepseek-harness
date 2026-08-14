@@ -31,6 +31,14 @@ import { PR_BODY_ELISION, PR_VIEW_FIELDS, formatDiff, parsePullRequest, parseUrl
  */
 export const PR_METADATA_MAX_BYTES = 1_048_576
 
+/**
+ * Byte cap on a pull-request title. Fixed rather than configurable: a title is
+ * the one model-authored value that must travel as an argument, so this bounds
+ * the argument vector itself, which is a platform limit rather than a
+ * deployment choice. Bodies are not argv — they go to `gh` on stdin.
+ */
+export const PR_TITLE_MAX_BYTES = 1024
+
 /** Arguments shared by the two read-shaped tools. */
 export interface PrTargetArgs {
   /** Pull-request number, URL, or head branch; omitted means the current branch. */
@@ -66,15 +74,53 @@ function requireText(name: string, value: string): string {
   return value
 }
 
+/**
+ * Reject a blank or flag-shaped value for an argument that reaches `gh`'s
+ * command line. A pull-request number, URL, branch name, or `OWNER/REPO` can
+ * never begin with `-`, so refusing that prefix costs no legitimate input and
+ * denies a model argument any way to become a `gh` option — `--web` opening a
+ * browser from a read-only tool, or `--edit-last` overwriting the user's
+ * previous comment. This is the portable half of the defense:
+ * {@link OPTION_TERMINATOR} is what actually ends `gh`'s option parsing, and
+ * this check also covers values that travel as flag operands, where a
+ * terminator cannot help.
+ */
+function requireArgument(name: string, value: string): string {
+  const text = requireText(name, value)
+  if (text.startsWith('-')) {
+    throw new Error(`invalid ${name}: a value starting with "-" would be read as a gh option`)
+  }
+  return text
+}
+
+/** Reject a value whose UTF-8 size exceeds a named cap. */
+function requireWithinBytes(name: string, value: string, maxBytes: number, capName: string): string {
+  const bytes = Buffer.byteLength(value, 'utf8')
+  if (bytes > maxBytes) {
+    throw new Error(`invalid ${name}: ${bytes} bytes exceeds the ${capName} cap of ${maxBytes} bytes`)
+  }
+  return value
+}
+
+/**
+ * Ends `gh`'s option parsing so the pull-request target that follows is read as
+ * a positional even when it looks like a flag (verified against gh 2.86:
+ * `gh pr view --json … -- --web` resolves `--web` as a branch name instead of
+ * opening a browser). Every flag must therefore precede it. `gh pr create`
+ * emits no positional at all, so a terminator would protect nothing there and
+ * that one command relies on {@link requireArgument} alone.
+ */
+const OPTION_TERMINATOR = '--'
+
 /** The positional pull-request target, or nothing when the current branch is meant. */
 function targetArgs(pr: number | string | undefined): string[] {
   if (pr === undefined) return []
-  return [typeof pr === 'number' ? String(pr) : requireText('pr', pr)]
+  return [typeof pr === 'number' ? String(pr) : requireArgument('pr', pr)]
 }
 
 /** The `--repo` selector, or nothing when the session's repository is meant. */
 function repoArgs(repo: string | undefined): string[] {
-  return repo === undefined ? [] : ['--repo', requireText('repo', repo)]
+  return repo === undefined ? [] : ['--repo', requireArgument('repo', repo)]
 }
 
 /**
@@ -85,7 +131,12 @@ function repoArgs(repo: string | undefined): string[] {
  */
 export function resolvePrView(args: PrTargetArgs, stdoutMaxBytes: number): GhSpec {
   return {
-    args: ['pr', 'view', ...targetArgs(args.pr), ...repoArgs(args.repo), '--json', PR_VIEW_FIELDS.join(',')],
+    args: [
+      'pr', 'view',
+      ...repoArgs(args.repo),
+      '--json', PR_VIEW_FIELDS.join(','),
+      OPTION_TERMINATOR, ...targetArgs(args.pr),
+    ],
     stdoutMaxBytes,
   }
 }
@@ -100,7 +151,12 @@ export function resolvePrView(args: PrTargetArgs, stdoutMaxBytes: number): GhSpe
  */
 export function resolvePrDiff(args: PrTargetArgs, maxDiffBytes: number): GhSpec {
   return {
-    args: ['pr', 'diff', ...targetArgs(args.pr), ...repoArgs(args.repo), '--color', 'never'],
+    args: [
+      'pr', 'diff',
+      ...repoArgs(args.repo),
+      '--color', 'never',
+      OPTION_TERMINATOR, ...targetArgs(args.pr),
+    ],
     stdoutMaxBytes: maxDiffBytes,
   }
 }
@@ -109,30 +165,34 @@ export function resolvePrDiff(args: PrTargetArgs, maxDiffBytes: number): GhSpec 
  * Resolve one `gh_pr_create` request into its complete invocation. Only the
  * arguments the model supplied appear; nothing is filled in from the branch.
  * @param args - the required title and body plus the optional base branch and draft flag.
- * @returns the resolved argument vector and stdout cap.
+ * @param maxBodyBytes - cap on the body delivered to `gh` on stdin.
+ * @returns the resolved argument vector, stdout cap, and stdin body.
  */
-export function resolvePrCreate(args: PrCreateArgs): GhSpec {
+export function resolvePrCreate(args: PrCreateArgs, maxBodyBytes: number): GhSpec {
   return {
     args: [
       'pr', 'create',
-      '--title', requireText('title', args.title),
-      '--body', requireText('body', args.body),
-      ...args.base === undefined ? [] : ['--base', requireText('base', args.base)],
+      '--title', requireWithinBytes('title', requireText('title', args.title), PR_TITLE_MAX_BYTES, 'title'),
+      '--body-file', '-',
+      ...args.base === undefined ? [] : ['--base', requireArgument('base', args.base)],
       ...args.draft === true ? ['--draft'] : [],
     ],
     stdoutMaxBytes: PR_METADATA_MAX_BYTES,
+    stdin: requireWithinBytes('body', requireText('body', args.body), maxBodyBytes, 'maxBodyBytes'),
   }
 }
 
 /**
  * Resolve one `gh_pr_comment` request into its complete invocation.
  * @param args - the required pull-request target and comment body.
- * @returns the resolved argument vector and stdout cap.
+ * @param maxBodyBytes - cap on the body delivered to `gh` on stdin.
+ * @returns the resolved argument vector, stdout cap, and stdin body.
  */
-export function resolvePrComment(args: PrCommentArgs): GhSpec {
+export function resolvePrComment(args: PrCommentArgs, maxBodyBytes: number): GhSpec {
   return {
-    args: ['pr', 'comment', ...targetArgs(args.pr), '--body', requireText('body', args.body)],
+    args: ['pr', 'comment', '--body-file', '-', OPTION_TERMINATOR, ...targetArgs(args.pr)],
     stdoutMaxBytes: PR_METADATA_MAX_BYTES,
+    stdin: requireWithinBytes('body', requireText('body', args.body), maxBodyBytes, 'maxBodyBytes'),
   }
 }
 
@@ -159,6 +219,8 @@ export interface GithubToolOptions extends GhLimits {
   readonly maxDiffBytes: number
   /** Cooperative tool-call timeout budget (ms) attached to every tool. */
   readonly timeoutMs: number
+  /** Cap on a model-authored pull-request or comment body, delivered on stdin. */
+  readonly maxBodyBytes: number
 }
 
 /**
@@ -267,7 +329,7 @@ export function applyGithubTools(ctx: Context, options: GithubToolOptions): void
       render: (_args, value) => [{ type: 'text', text: `Opened pull request ${value.url}` }],
     },
     async execute(args: PrCreateArgs, exec) {
-      const stdout = await runGh(ctx, exec, 'gh_pr_create', resolvePrCreate(args), limits)
+      const stdout = await runGh(ctx, exec, 'gh_pr_create', resolvePrCreate(args, options.maxBodyBytes), limits)
       return { url: parseUrlOutput('gh_pr_create', stdout) }
     },
     presentCall: args => ({ card: 'generic', title: `gh pr create "${args.title}"`, kind: 'other' }),
@@ -297,7 +359,7 @@ export function applyGithubTools(ctx: Context, options: GithubToolOptions): void
       render: (_args, value) => [{ type: 'text', text: `Posted comment ${value.url}` }],
     },
     async execute(args: PrCommentArgs, exec) {
-      const stdout = await runGh(ctx, exec, 'gh_pr_comment', resolvePrComment(args), limits)
+      const stdout = await runGh(ctx, exec, 'gh_pr_comment', resolvePrComment(args, options.maxBodyBytes), limits)
       return { url: parseUrlOutput('gh_pr_comment', stdout) }
     },
     presentCall: args => ({ card: 'generic', title: `gh pr comment ${args.pr}`, kind: 'other' }),

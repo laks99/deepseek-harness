@@ -13,13 +13,17 @@ import { Context } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { SubprocessCollectedOutputs, SubprocessHandle, SubprocessOutcome, SubprocessOutputRead, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import * as ToolGithub from '@deepseek-ai/dsh-tool-github'
 import {
   PR_BODY_MAX_BYTES,
+  PR_METADATA_MAX_BYTES,
+  PR_TITLE_MAX_BYTES,
   PR_VIEW_FIELDS,
   formatDiff,
   parsePullRequest,
@@ -37,8 +41,10 @@ interface ScriptedRun {
   /** stdout chunks handed to the piped reader, in order. */
   stdout?: readonly string[]
   stderr?: string
-  /** Scripts a spawn-level failure: `handle.done` rejects with this error. */
-  reject?: Error
+  /** Scripts a stderr read whose head slid out of the retained window. */
+  stderrLossy?: boolean
+  /** Scripts a spawn-level failure: `handle.done` rejects with this value. */
+  reject?: unknown
   /** Scripts the defensive branch where the seam hands back no stdout stream. */
   dropStdout?: boolean
   /** Scripts the defensive branch where the seam hands back no stderr reader. */
@@ -57,10 +63,10 @@ function failingStream(chunks: readonly string[], error: unknown): Readable {
 
 /** A fixed-response collect-mode reader for the stderr diagnostic tail. */
 class FakeReader implements SubprocessOutputReader {
-  constructor(private readonly text: string) {}
+  constructor(private readonly text: string, private readonly lossy = false) {}
 
   readFrom(_fromByte: number): SubprocessOutputRead {
-    return { text: this.text, nextOffset: 0, lossy: false }
+    return { text: this.text, nextOffset: 0, lossy: this.lossy }
   }
 }
 
@@ -81,9 +87,12 @@ class FakeHandle implements SubprocessHandle {
       : run.stdoutError === undefined
         ? Readable.from(run.stdout ?? [])
         : failingStream(run.stdout ?? [], run.stdoutError)
-    this.collected = run.dropStderr === true ? {} : { stderr: new FakeReader(run.stderr ?? '') }
+    this.collected = run.dropStderr === true
+      ? {}
+      : { stderr: new FakeReader(run.stderr ?? '', run.stderrLossy ?? false) }
     this.done = run.reject === undefined
       ? Promise.resolve({ exitCode: 0, signal: null, ...run.outcome })
+      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the seam's callers must survive a non-Error rejection
       : Promise.reject(run.reject)
     // A rejected `done` that no test awaits would surface as an unhandled
     // rejection before the tool observes it.
@@ -121,6 +130,22 @@ class FakeSubprocess extends SubprocessRuntime {
   }
 }
 
+/**
+ * An approval channel that answers every request the same way, standing in for
+ * the interactive answerer a desktop or web surface composes. Overriding
+ * `request` keeps the audit-log machinery out of these unit tests; the seam's
+ * own suite owns that path.
+ */
+class FakeApproval extends ApprovalService {
+  outcome: ApprovalOutcome = 'allowed-once'
+  requests: string[] = []
+
+  override request(input: { toolName: string }): Promise<ApprovalOutcome> {
+    this.requests.push(input.toolName)
+    return Promise.resolve(this.outcome)
+  }
+}
+
 async function setup(config: ToolGithub.Config = {}) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
@@ -129,6 +154,12 @@ async function setup(config: ToolGithub.Config = {}) {
   const subprocess = ctx.subprocess as FakeSubprocess
   const fiber = await ctx.plugin(ToolGithub, config)
   return { ctx, subprocess, fiber }
+}
+
+/** Compose an approval channel that answers the outward tools' ask. */
+async function withApproval(ctx: Context): Promise<FakeApproval> {
+  await ctx.plugin(FakeApproval)
+  return ctx.get('approval') as FakeApproval
 }
 
 /** A stand-in agent whose session header carries the given cwd. */
@@ -172,56 +203,105 @@ const VIEW_JSON = JSON.stringify({
 describe('resolve(request): Spec', () => {
   it('resolves gh_pr_view with neither pr nor repo to the current-branch query', () => {
     expect(resolvePrView({}, 1024)).toEqual({
-      args: ['pr', 'view', '--json', PR_VIEW_FIELDS.join(',')],
+      args: ['pr', 'view', '--json', PR_VIEW_FIELDS.join(','), '--'],
       stdoutMaxBytes: 1024,
     })
   })
 
-  it('resolves a numeric pr and a repo into positional and --repo arguments', () => {
+  it('resolves a numeric pr and a repo with the target after the option terminator', () => {
     expect(resolvePrView({ pr: 42, repo: 'acme/widget' }, 1024).args).toEqual([
-      'pr', 'view', '42', '--repo', 'acme/widget', '--json', PR_VIEW_FIELDS.join(','),
+      'pr', 'view', '--repo', 'acme/widget', '--json', PR_VIEW_FIELDS.join(','), '--', '42',
     ])
   })
 
   it('passes a string pr target (branch or URL) through unchanged', () => {
     expect(resolvePrView({ pr: 'feat/gh' }, 1024).args).toEqual([
-      'pr', 'view', 'feat/gh', '--json', PR_VIEW_FIELDS.join(','),
+      'pr', 'view', '--json', PR_VIEW_FIELDS.join(','), '--', 'feat/gh',
     ])
   })
 
   it('resolves gh_pr_diff with the configured diff cap and deterministic color', () => {
     expect(resolvePrDiff({ pr: 7, repo: 'acme/widget' }, 2048)).toEqual({
-      args: ['pr', 'diff', '7', '--repo', 'acme/widget', '--color', 'never'],
+      args: ['pr', 'diff', '--repo', 'acme/widget', '--color', 'never', '--', '7'],
       stdoutMaxBytes: 2048,
     })
-    expect(resolvePrDiff({}, 2048).args).toEqual(['pr', 'diff', '--color', 'never'])
+    expect(resolvePrDiff({}, 2048).args).toEqual(['pr', 'diff', '--color', 'never', '--'])
   })
 
-  it('resolves gh_pr_create with only the arguments the model supplied', () => {
-    expect(resolvePrCreate({ title: 'T', body: 'B' }).args).toEqual([
-      'pr', 'create', '--title', 'T', '--body', 'B',
+  it('resolves gh_pr_create with the body on stdin and no positional', () => {
+    expect(resolvePrCreate({ title: 'T', body: 'B' }, 1024)).toEqual({
+      args: ['pr', 'create', '--title', 'T', '--body-file', '-'],
+      stdoutMaxBytes: PR_METADATA_MAX_BYTES,
+      stdin: 'B',
+    })
+    expect(resolvePrCreate({ title: 'T', body: 'B', base: 'main', draft: true }, 1024).args).toEqual([
+      'pr', 'create', '--title', 'T', '--body-file', '-', '--base', 'main', '--draft',
     ])
-    expect(resolvePrCreate({ title: 'T', body: 'B', base: 'main', draft: true }).args).toEqual([
-      'pr', 'create', '--title', 'T', '--body', 'B', '--base', 'main', '--draft',
-    ])
-    expect(resolvePrCreate({ title: 'T', body: 'B', draft: false }).args).toEqual([
-      'pr', 'create', '--title', 'T', '--body', 'B',
+    expect(resolvePrCreate({ title: 'T', body: 'B', draft: false }, 1024).args).toEqual([
+      'pr', 'create', '--title', 'T', '--body-file', '-',
     ])
   })
 
-  it('resolves gh_pr_comment against the required pr target', () => {
-    expect(resolvePrComment({ pr: 42, body: 'looks good' }).args).toEqual([
-      'pr', 'comment', '42', '--body', 'looks good',
-    ])
+  it('resolves gh_pr_comment against the required pr target with the body on stdin', () => {
+    expect(resolvePrComment({ pr: 42, body: 'looks good' }, 1024)).toEqual({
+      args: ['pr', 'comment', '--body-file', '-', '--', '42'],
+      stdoutMaxBytes: PR_METADATA_MAX_BYTES,
+      stdin: 'looks good',
+    })
   })
 
   it('rejects blank text arguments the JSON schema cannot constrain', () => {
     expect(() => resolvePrView({ pr: '  ' }, 1024)).toThrow(/invalid pr: expected a non-empty string/)
     expect(() => resolvePrView({ repo: '' }, 1024)).toThrow(/invalid repo: expected a non-empty string/)
-    expect(() => resolvePrCreate({ title: ' ', body: 'B' })).toThrow(/invalid title: expected a non-empty string/)
-    expect(() => resolvePrCreate({ title: 'T', body: '' })).toThrow(/invalid body: expected a non-empty string/)
-    expect(() => resolvePrCreate({ title: 'T', body: 'B', base: ' ' })).toThrow(/invalid base: expected a non-empty string/)
-    expect(() => resolvePrComment({ pr: 1, body: ' ' })).toThrow(/invalid body: expected a non-empty string/)
+    expect(() => resolvePrCreate({ title: ' ', body: 'B' }, 1024)).toThrow(/invalid title: expected a non-empty string/)
+    expect(() => resolvePrCreate({ title: 'T', body: '' }, 1024)).toThrow(/invalid body: expected a non-empty string/)
+    expect(() => resolvePrCreate({ title: 'T', body: 'B', base: ' ' }, 1024)).toThrow(/invalid base: expected a non-empty string/)
+    expect(() => resolvePrComment({ pr: 1, body: ' ' }, 1024)).toThrow(/invalid body: expected a non-empty string/)
+  })
+
+  // A dash-leading value reaching gh's command line would become an option:
+  // `--web` opens a browser from a read-only tool, and `--edit-last` rewrites
+  // the user's previous comment instead of adding one.
+  it('refuses a flag-shaped pull-request target', () => {
+    const refusal = /invalid pr: a value starting with "-" would be read as a gh option/
+    expect(() => resolvePrView({ pr: '--web' }, 1024)).toThrow(refusal)
+    expect(() => resolvePrDiff({ pr: '--web' }, 1024)).toThrow(refusal)
+    expect(() => resolvePrComment({ pr: '--edit-last', body: 'B' }, 1024)).toThrow(refusal)
+    expect(() => resolvePrComment({ pr: '-R', body: 'B' }, 1024)).toThrow(refusal)
+  })
+
+  it('refuses a flag-shaped repository or base branch', () => {
+    expect(() => resolvePrView({ repo: '--repo=evil/evil' }, 1024))
+      .toThrow(/invalid repo: a value starting with "-" would be read as a gh option/)
+    expect(() => resolvePrDiff({ repo: '--repo=evil/evil' }, 1024))
+      .toThrow(/invalid repo: a value starting with "-" would be read as a gh option/)
+    expect(() => resolvePrCreate({ title: 'T', body: 'B', base: '--web' }, 1024))
+      .toThrow(/invalid base: a value starting with "-" would be read as a gh option/)
+  })
+
+  it('keeps every emitted flag ahead of the option terminator', () => {
+    for (const args of [
+      resolvePrView({ pr: 'x', repo: 'a/b' }, 1024).args,
+      resolvePrDiff({ pr: 'x', repo: 'a/b' }, 1024).args,
+      resolvePrComment({ pr: 'x', body: 'B' }, 1024).args,
+    ]) {
+      const terminator = args.indexOf('--')
+      expect(terminator).toBeGreaterThan(-1)
+      // Anything after the terminator is a positional; gh stops reading options there.
+      expect(args.slice(terminator + 1).some(argument => argument.startsWith('-'))).toBe(false)
+      expect(args.slice(0, terminator)).not.toContain('--')
+    }
+  })
+
+  it('refuses an oversized title or body with a named cap', () => {
+    expect(() => resolvePrCreate({ title: 'x'.repeat(PR_TITLE_MAX_BYTES + 1), body: 'B' }, 1024))
+      .toThrow(/invalid title: 1025 bytes exceeds the title cap of 1024 bytes/)
+    expect(() => resolvePrCreate({ title: 'T', body: 'x'.repeat(11) }, 10))
+      .toThrow(/invalid body: 11 bytes exceeds the maxBodyBytes cap of 10 bytes/)
+    expect(() => resolvePrComment({ pr: 1, body: '€€€€' }, 10))
+      .toThrow(/invalid body: 12 bytes exceeds the maxBodyBytes cap of 10 bytes/)
+    // The cap is measured in bytes, so an exactly-sized multibyte body passes.
+    expect(resolvePrComment({ pr: 1, body: '€€€' }, 9).stdin).toBe('€€€')
   })
 })
 
@@ -333,7 +413,7 @@ describe('gh_pr_view execution', () => {
     expect(result.isError).toBe(false)
     expect(subprocess.resolved).toEqual(['gh'])
     const spec = subprocess.spawns[0]!
-    expect(spec.argv).toEqual(['/usr/local/bin/gh', 'pr', 'view', '42', '--json', PR_VIEW_FIELDS.join(',')])
+    expect(spec.argv).toEqual(['/usr/local/bin/gh', 'pr', 'view', '--json', PR_VIEW_FIELDS.join(','), '--', '42'])
     expect(spec.cwd).toBe('/work/widget')
     expect(spec.stdio).toMatchObject({ stdin: 'ignore', stdout: 'pipe' })
     expect(spec.env).toMatchObject({ NO_COLOR: '1', GH_PAGER: 'cat', GH_PROMPT_DISABLED: '1' })
@@ -433,13 +513,15 @@ describe('gh_pr_view execution', () => {
   it('classifies a spawn-level rejection as a launch failure', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => ({ reject: new Error('EPIPE') })
-    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not start the gh command.')
+    // The underlying failure is named: "could not start" alone is undiagnosable.
+    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not start the gh command: EPIPE')
   })
 
   it('classifies a synchronous spawn throw as a launch failure', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.spawnThrows = () => { throw new Error('argv contains a NUL byte') }
-    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not start the gh command.')
+    expect(textOf(await call(ctx, 'gh_pr_view', {})))
+      .toBe('Error: gh_pr_view could not start the gh command: argv contains a NUL byte')
   })
 
   it('reports cancellation racing the spawn as an abort', async () => {
@@ -469,13 +551,35 @@ describe('gh_pr_view execution', () => {
   it('classifies a stdout stream failure on an otherwise clean exit', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => ({ stdout: ['{'], stdoutError: new Error('EPIPE') })
-    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not read the gh output stream.')
+    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not read the gh output stream: EPIPE')
+  })
+
+  it('names a non-Error spawn rejection by its string form', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => ({ reject: 'spawn refused' })
+    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not start the gh command: spawn refused')
+  })
+
+  it('omits the detail when the underlying failure carries no message', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => ({ reject: new Error('') })
+    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not start the gh command.')
   })
 
   it('classifies a non-Error stdout stream failure', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => ({ stdout: [], stdoutError: 'stream went away' })
-    expect(textOf(await call(ctx, 'gh_pr_view', {}))).toBe('Error: gh_pr_view could not read the gh output stream.')
+    expect(textOf(await call(ctx, 'gh_pr_view', {})))
+      .toBe('Error: gh_pr_view could not read the gh output stream: stream went away')
+  })
+
+  it('labels a stderr excerpt whose head the seam dropped', async () => {
+    const { ctx, subprocess } = await setup()
+    subprocess.handler = () => ({ outcome: { exitCode: 1 }, stderr: 'solve to a PullRequest', stderrLossy: true })
+    // A retained tail can begin mid-line, so it is labelled rather than quoted
+    // as though it were the start of gh's own message.
+    expect(textOf(await call(ctx, 'gh_pr_view', {})))
+      .toBe('Error: gh_pr_view failed (gh exit 1): stderr tail: solve to a PullRequest')
   })
 
   it('reports a failing exit even when the seam retained no stderr', async () => {
@@ -545,18 +649,24 @@ describe('gh_pr_diff execution', () => {
 
 describe('outward-facing tools', () => {
   it('creates a pull request and returns its URL', async () => {
-    const { ctx, subprocess } = await setup({ requireApproval: false })
+    const { ctx, subprocess } = await setup()
+    const approval = await withApproval(ctx)
     subprocess.handler = () => ({ stdout: ['https://github.com/acme/widget/pull/9\n'] })
     const result = await call(ctx, 'gh_pr_create', { title: 'T', body: 'B', base: 'main' })
+    // The publish still goes through the gate; it runs because a channel answered.
+    expect(approval.requests).toEqual(['gh_pr_create'])
     expect(result.isError).toBe(false)
     expect(subprocess.spawns[0]!.argv).toEqual([
-      '/usr/local/bin/gh', 'pr', 'create', '--title', 'T', '--body', 'B', '--base', 'main',
+      '/usr/local/bin/gh', 'pr', 'create', '--title', 'T', '--body-file', '-', '--base', 'main',
     ])
+    // The body travels on stdin, so no model prose ever enters the argv.
+    expect(subprocess.spawns[0]!.stdio.stdin).toEqual({ data: 'B' })
     expect(textOf(result)).toBe('Opened pull request https://github.com/acme/widget/pull/9')
   })
 
   it('posts a comment and returns its URL', async () => {
-    const { ctx, subprocess } = await setup({ requireApproval: false })
+    const { ctx, subprocess } = await setup()
+    await withApproval(ctx)
     subprocess.handler = () => ({ stdout: ['https://github.com/acme/widget/pull/9#issuecomment-1\n'] })
     const result = await call(ctx, 'gh_pr_comment', { pr: 9, body: 'ship it' })
     expect(textOf(result)).toBe('Posted comment https://github.com/acme/widget/pull/9#issuecomment-1')
@@ -577,6 +687,33 @@ describe('outward-facing tools', () => {
     const result = await call(ctx, 'gh_pr_comment', { pr: 9, body: 'hi' })
     expect(result.isError).toBe(true)
     expect(textOf(result)).toMatch(/^Error: gh_pr_comment posts a public comment to GitHub;/)
+    expect(subprocess.spawns).toHaveLength(0)
+  })
+
+  it('lets a sibling deny win over its own ask', async () => {
+    const { ctx, subprocess } = await setup()
+    const approval = await withApproval(ctx)
+    // An appended listener runs INNER in the waterfall, so this package's gate
+    // is the outer one: it reaches the deny only by delegating through next(),
+    // and must preserve it instead of overwriting it with an ask that the
+    // composed channel would happily approve.
+    ctx.on('tools/pre-execute', (exec: ToolExecution): Promise<PreToolDecision> =>
+      Promise.resolve(exec.name === 'gh_pr_create'
+        ? { kind: 'deny', reason: 'deployment policy forbids opening pull requests' }
+        : { kind: 'allow' }))
+    const result = await call(ctx, 'gh_pr_create', { title: 'T', body: 'B' })
+    expect(textOf(result)).toBe('Error: deployment policy forbids opening pull requests')
+    expect(approval.requests).toEqual([])
+    expect(subprocess.spawns).toHaveLength(0)
+  })
+
+  it('denies the publish when the composed channel rejects it', async () => {
+    const { ctx, subprocess } = await setup()
+    const approval = await withApproval(ctx)
+    approval.outcome = 'rejected'
+    const result = await call(ctx, 'gh_pr_comment', { pr: 9, body: 'hi' })
+    expect(result.isError).toBe(true)
+    expect(approval.requests).toEqual(['gh_pr_comment'])
     expect(subprocess.spawns).toHaveLength(0)
   })
 
@@ -630,6 +767,7 @@ describe('registration', () => {
     await expect(ctx.plugin(ToolGithub, { graceMs: MAX_TIMER_DELAY_MS + 1 }))
       .rejects.toThrow(/graceMs must be no greater than/)
     await expect(ctx.plugin(ToolGithub, { stderrMaxBytes: 0 })).rejects.toThrow(/stderrMaxBytes must be a positive integer/)
+    await expect(ctx.plugin(ToolGithub, { maxBodyBytes: 0 })).rejects.toThrow(/maxBodyBytes must be a positive integer/)
   })
 
   it('removes its tools and prompt section when the fiber is disposed', async () => {

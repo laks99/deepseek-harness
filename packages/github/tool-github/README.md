@@ -28,6 +28,7 @@ Every call runs exactly one `gh` process:
 - **The working directory is the calling agent's session cwd** (`process.cwd()` when a call has no agent), so `gh` resolves the repository the agent is working in.
 - **stdout is piped and head-bounded**, not collected. The subprocess seam's bounded collection retains a stream's *tail*, while a cut diff or JSON document is only useful from its head; [`TextRetainer`](../../util/output-retention/README.md) keeps the head on a UTF-8 boundary and reports the exact omitted byte count.
 - **`exec.signal` is forwarded**, so the cooperative tool-call budget (`timeoutMs`, enforced by [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.md)) and caller cancellation terminate the process tree.
+- **Model arguments cannot become `gh` options.** A pull-request target is emitted after the `--` option terminator, so `gh` reads it as a positional even when it looks like a flag, and every value that reaches the command line is refused if it starts with `-`. Without both, `--web` on a read-only tool would open a browser and `--edit-last` on `gh_pr_comment` would rewrite the user's previous comment. `gh pr create` emits no positional at all, so a terminator would protect nothing there and it relies on the validation alone. Bodies never touch the command line at all: they go to `gh` on stdin via `--body-file -`.
 - **The child environment neutralizes interactive `gh`**: `NO_COLOR`, `CLICOLOR=0`, `PAGER`/`GH_PAGER=cat`, `GH_PROMPT_DISABLED`, and `GH_NO_UPDATE_NOTIFIER` are layered onto the seam's scrubbed parent environment, so a pager cannot hang the call and ANSI escapes cannot corrupt a parsed diff.
 
 `gh` output is treated as untrusted wire data. Unknown JSON fields are tolerated (`gh` adds fields across releases); a missing or wrongly-typed required field fails with `GH_UNEXPECTED_OUTPUT` naming the exact field, including `author.login`.
@@ -42,6 +43,8 @@ Every call runs exactly one `gh` process:
 | `GH_UNEXPECTED_OUTPUT` | `gh` succeeded but its stdout was not the documented JSON or URL. |
 | `GH_ABORTED` | The tool-call timeout or caller cancellation cut the call short. |
 
+A `GH_FAILED` message quotes the first line of `gh`'s stderr. When the retained tail lost its head the excerpt can begin mid-sentence, so it is prefixed `stderr tail:` rather than presented as the start of `gh`'s message.
+
 Each is carried on a `GithubError` (a `HarnessError` subclass), so the registry exposes `{ name, code }` on `isError` results and permission, retry, and UI layers branch without parsing messages.
 
 ## Outward-action discipline
@@ -49,12 +52,14 @@ Each is carried on a `GithubError` (a `HarnessError` subclass), so the registry 
 `gh_pr_create` and `gh_pr_comment` publish. Three mechanisms keep them deliberate:
 
 1. Their **descriptions** state that they publish to GitHub and that they are called only when the user asked for it in this conversation.
-2. The package registers a **`tools/pre-execute` listener** that returns `{ kind: 'ask' }` for exactly these two names (every other call delegates through `next()`). The gate lives with the tools, so no composition can mount them without it.
+2. The package registers a **`tools/pre-execute` listener**. Every call delegates through `next()` first; the listener then converts a downstream `allow` into `{ kind: 'ask' }` for exactly these two names, and leaves every other decision — and every other tool — untouched. The gate lives with the tools, so no composition can mount them without it.
 3. The **base bundle ships the whole row `disabled: true`**, so the surface is opt-in per deployment.
+
+The gate delegates through `next()` before raising its ask, so a sibling policy's deny survives: the ask is only ever added to a decision that was otherwise going to allow.
 
 **An ask that no channel can answer is a denial.** `ctx.tools` turns `ask` into a denial when no approval support is mounted, and the mounted approval service denies when no answerer is attached. So in a headless composition both outward tools always fail with their ask reason as the message, and only a product that mounts an approval channel — the desktop and web surfaces — can complete them. That is fail-closed and deliberate; the keyless snapshot pins the denial transcript.
 
-A deployment whose authority to publish is established out of band (a CI bot that cannot answer a prompt) sets `requireApproval: false`. That is the only way to run the outward tools without a channel, because this repository's approval seam has no auto-approve setting: its `never` policy rejects rather than allows.
+There is no config that turns the gate off. A non-interactive composition that needs to publish composes an `ApprovalService` answerer of its own — this package's approval tests show the shape — because no shipped answerer serves headless compositions today. A deployment that does not want to write one does not mount these tools.
 
 ## Config
 
@@ -64,9 +69,9 @@ A deployment whose authority to publish is established out of band (a CI bot tha
 | `timeoutMs` | `60000` | Cooperative tool-call timeout budget (ms) on all four tools. |
 | `graceMs` | `3000` | Terminate-escalation grace handed to the subprocess seam; bounded by `MAX_TIMER_DELAY_MS`. |
 | `stderrMaxBytes` | `65536` | Cap on the retained stderr tail quoted in `GH_FAILED` messages. |
-| `requireApproval` | `true` | Whether `gh_pr_create` and `gh_pr_comment` ask for approval before running. |
+| `maxBodyBytes` | `65536` | Cap on a model-authored pull-request or comment body. The body reaches `gh` on stdin, so this bounds what one call publishes rather than the argument vector. |
 
-The 8192-byte body cap and the 1 MiB cap on a metadata response are fixed rather than configurable: both bound fields GitHub itself caps, and exceeding the latter means `gh` returned something the tool cannot read at all.
+The 8192-byte cap on a body the tools *read back*, the 1 KiB cap on an outgoing title, and the 1 MiB cap on a metadata response are fixed rather than configurable. The first two bound fields GitHub itself caps (and, for the title, the argument vector); exceeding the last means `gh` returned something the tool cannot read at all.
 
 ```yaml
 - id: tool-github
@@ -185,6 +190,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 - **No webhook, GitHub App, or Action packaging** — the package is a CLI consumer. Running the harness *as* a GitHub Action needs the stream-json automation surface, and reacting to webhooks needs a server-side event intake; neither exists here.
 - **Token environment variables do not reach `gh`** — the subprocess seam scrubs credential-shaped names (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`) from every child, so `GH_TOKEN`/`GITHUB_TOKEN` set for the harness are absent in the child. `gh` must be authenticated through `gh auth login` (keyring or its own config). A deployment that must forward a token would do it deliberately through [`ctx.credentials`](../../credentials/credentials/README.md); this package adds no credential surface of its own.
 - **`gh` must be on PATH** — there is no `ghCommand` override for an installation outside PATH. The seam's lookup is the one resolution path, and a config knob without a consumer would be speculative.
-- **A `pr` argument is passed to `gh` verbatim** — `gh` resolves a number, URL, or branch name, and a branch name matches by `gh`'s own rules, so an ambiguous or prefix-like branch resolves however `gh` resolves it. The tools add no matching of their own and do not disambiguate.
+- **A body is capped, not chunked** — `maxBodyBytes` refuses an oversized pull-request or comment body rather than splitting or truncating it, because a silently shortened published body is worse than a refusal the model can act on.
+- **A `pr` argument is resolved by `gh`, not by the tools** — once validated and placed after the option terminator, a number, URL, or branch name matches by `gh`'s own rules, so an ambiguous or prefix-like branch resolves however `gh` resolves it. The tools add no matching of their own and do not disambiguate. What they do guarantee is that the value is read as a target and never as an option.
 - **A truncated diff is not recoverable from the result** — the omitted bytes are dropped rather than spilled, so a cut diff is followed up by reading the changed files. Routing the full diff through `ctx.spillStore` (as the search tools do) is deferred until a consumer needs it.
-- **The outward tools cannot run in a composition without an approval channel** unless `requireApproval: false` is set, as the Outward-action discipline section above explains. There is no auto-approve policy in this repository's approval seam to defer to.
+- **No shipped answerer serves a headless composition** — the outward tools always deny there, and there is no bypass knob. A deployment that needs them composes its own `ApprovalService` answerer (this package's approval tests show the shape) or does not mount them; the approval seam has no auto-approve policy to fall back on, and `never` rejects rather than allows.

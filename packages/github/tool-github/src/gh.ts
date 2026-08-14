@@ -95,6 +95,13 @@ export interface GhSpec {
   readonly args: readonly string[]
   /** Byte cap on the retained HEAD of this invocation's stdout. */
   readonly stdoutMaxBytes: number
+  /**
+   * Text written to the child's stdin, which is then closed. Model-authored
+   * prose travels this way (`--body-file -`) rather than as an argument, so its
+   * size is bounded by this package's own cap instead of the platform's
+   * argument-length limit.
+   */
+  readonly stdin?: string
 }
 
 /** Process-lifetime bounds every `gh` invocation shares, resolved from config. */
@@ -103,6 +110,12 @@ export interface GhLimits {
   readonly graceMs: number
   /** Cap on the retained stderr tail quoted in `GH_FAILED` messages. */
   readonly stderrMaxBytes: number
+}
+
+/** The underlying failure's own message, in the style `classifyExit` quotes stderr. */
+function causeDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message.split('\n', 1).join('').trim() : String(error).trim()
+  return message.length > 0 ? `: ${message}` : '.'
 }
 
 /** The abort message every cancelled `gh` call reports. */
@@ -143,9 +156,17 @@ async function drainHead(stream: NodeJS.ReadableStream, retainer: TextRetainer):
   }
 }
 
-/** The retained stderr tail as a one-line diagnostic excerpt. */
+/**
+ * The first line of the retained stderr as a diagnostic excerpt. A retained
+ * tail whose head was dropped can begin mid-line, so a lossy read is labelled
+ * rather than quoted as if it were the start of gh's message.
+ */
 function stderrExcerpt(handle: SubprocessHandle): string {
-  return (handle.collected.stderr?.readFrom(0).text ?? '').trim()
+  const read = handle.collected.stderr?.readFrom(0)
+  if (read === undefined) return ''
+  const excerpt = read.text.split('\n', 1).join('').trim()
+  if (excerpt.length === 0) return ''
+  return read.lossy ? `stderr tail: ${excerpt}` : excerpt
 }
 
 /** Classify a settled `gh` run that did not exit 0. */
@@ -160,9 +181,8 @@ function classifyExit(toolName: string, outcome: SubprocessOutcome, stderr: stri
   }
   // `gh` punctuates its own diagnostics, so a quoted excerpt ends the message
   // as gh wrote it rather than acquiring a second terminator.
-  const excerpt = stderr.split('\n', 1).join('')
-  return excerpt.length > 0
-    ? new GithubError(`${toolName} failed (gh exit ${outcome.exitCode}): ${excerpt}`, 'GH_FAILED')
+  return stderr.length > 0
+    ? new GithubError(`${toolName} failed (gh exit ${outcome.exitCode}): ${stderr}`, 'GH_FAILED')
     : new GithubError(`${toolName} failed (gh exit ${outcome.exitCode}).`, 'GH_FAILED')
 }
 
@@ -199,7 +219,11 @@ export async function runGh(
     handle = ctx.subprocess.spawn({
       argv: [executable, ...spec.args],
       cwd,
-      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: { maxBytes: limits.stderrMaxBytes } },
+      stdio: {
+        stdin: spec.stdin === undefined ? 'ignore' : { data: spec.stdin },
+        stdout: 'pipe',
+        stderr: { maxBytes: limits.stderrMaxBytes },
+      },
       graceMs: limits.graceMs,
       signal: exec.signal,
       env: { ...GH_ENV_OVERRIDES },
@@ -211,7 +235,7 @@ export async function runGh(
     // AbortSignal state changes.
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     if (exec.signal.aborted) throw abortError(toolName)
-    throw new GithubError(`${toolName} could not start the gh command.`, 'GH_FAILED', { cause: error })
+    throw new GithubError(`${toolName} could not start the gh command${causeDetail(error)}`, 'GH_FAILED', { cause: error })
   }
   const stream = handle.stdout
   if (stream === undefined) {
@@ -224,7 +248,7 @@ export async function runGh(
   try {
     outcome = await handle.done
   } catch (error: unknown) {
-    throw new GithubError(`${toolName} could not start the gh command.`, 'GH_FAILED', { cause: error })
+    throw new GithubError(`${toolName} could not start the gh command${causeDetail(error)}`, 'GH_FAILED', { cause: error })
   }
   const streamError = await draining
   // Cancellation observed while the run was awaited outranks the exit facts:
@@ -233,7 +257,7 @@ export async function runGh(
   if (exec.signal.aborted) throw abortError(toolName)
   if (outcome.exitCode !== 0) throw classifyExit(toolName, outcome, stderrExcerpt(handle))
   if (streamError !== undefined) {
-    throw new GithubError(`${toolName} could not read the gh output stream.`, 'GH_FAILED', { cause: streamError })
+    throw new GithubError(`${toolName} could not read the gh output stream${causeDetail(streamError)}`, 'GH_FAILED', { cause: streamError })
   }
   return retainer.finish()
 }

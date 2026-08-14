@@ -23,6 +23,7 @@ export { PR_BODY_ELISION, PR_BODY_MAX_BYTES, PR_VIEW_FIELDS, formatDiff, parsePu
 export type { PullRequestView } from './parse.ts'
 export {
   PR_METADATA_MAX_BYTES,
+  PR_TITLE_MAX_BYTES,
   applyGithubTools,
   resolvePrComment,
   resolvePrCreate,
@@ -48,6 +49,9 @@ export const GITHUB_GRACE_MS = 3_000
 
 /** Default cap in bytes on the retained stderr tail quoted in failure messages. */
 export const GITHUB_STDERR_MAX_BYTES = 65_536
+
+/** Default cap in bytes on a model-authored pull-request or comment body. */
+export const MAX_BODY_BYTES = 65_536
 
 /**
  * The two tools that publish to GitHub and why each asks before it runs, in the
@@ -87,13 +91,11 @@ export interface Config {
   /** Cap in bytes on the retained stderr tail quoted in `GH_FAILED` messages. */
   stderrMaxBytes?: number
   /**
-   * Whether `gh_pr_create` and `gh_pr_comment` ask for user approval before
-   * they run. Deployment-varying because the two calls publish to GitHub: an
-   * interactive product wants the prompt, while an automation whose authority
-   * to publish is established out of band cannot answer one. Defaults to true,
-   * and a composition with no approval channel turns the ask into a denial.
+   * Cap in bytes on a model-authored pull-request or comment body. The body
+   * reaches `gh` on stdin, so this bounds what one call publishes rather than
+   * the argument vector.
    */
-  requireApproval?: boolean
+  maxBodyBytes?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -101,7 +103,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(GITHUB_TIMEOUT_MS),
   graceMs: z.number().default(GITHUB_GRACE_MS),
   stderrMaxBytes: z.number().default(GITHUB_STDERR_MAX_BYTES),
-  requireApproval: z.boolean().default(true),
+  maxBodyBytes: z.number().default(MAX_BODY_BYTES),
 })
 
 /** The shape after schemastery applied every default. */
@@ -131,24 +133,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     throw new Error(`tool-github: graceMs must be no greater than ${MAX_TIMER_DELAY_MS}`)
   }
   assertPositiveInteger('stderrMaxBytes', resolved.stderrMaxBytes)
+  assertPositiveInteger('maxBodyBytes', resolved.maxBodyBytes)
 
   ctx.systemPrompt.section({ name: 'tool:github', order: GITHUB_SECTION_ORDER, text: GITHUB_PROMPT_TEXT })
 
-  if (resolved.requireApproval) {
-    // The gate lives with the tools that need it, so a composition cannot mount
-    // the outward-facing pair without it. Every other call delegates through
-    // `next()`; short-circuiting here would silence sibling policies.
-    ctx.on('tools/pre-execute', (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
-      const reason = OUTWARD_ASK_REASONS[exec.name]
-      if (reason === undefined) return next()
-      return Promise.resolve({ kind: 'ask', reason })
-    })
-  }
+  // The gate ships with the tools that need it, so no composition can mount the
+  // outward-facing pair without it, and there is no config that turns it off.
+  // Every call delegates through `next()` first so sibling policies still run
+  // and a deny from any of them wins: this listener only raises an ask over a
+  // decision that was otherwise going to allow.
+  ctx.on('tools/pre-execute', async (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
+    const reason = OUTWARD_ASK_REASONS[exec.name]
+    const decision = await next()
+    if (reason === undefined || decision.kind !== 'allow') return decision
+    return { kind: 'ask', reason }
+  })
 
   applyGithubTools(ctx, {
     maxDiffBytes: resolved.maxDiffBytes,
     timeoutMs: resolved.timeoutMs,
     graceMs: resolved.graceMs,
     stderrMaxBytes: resolved.stderrMaxBytes,
+    maxBodyBytes: resolved.maxBodyBytes,
   })
 }

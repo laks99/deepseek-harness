@@ -28,6 +28,7 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 - **工作目录是调用方 agent 的会话 cwd**（调用没有 agent 时为 `process.cwd()`），因此 `gh` 解析到 agent 正在工作的仓库。
 - **stdout 采用管道并按开头设界**，而不是收集。子进程接缝的有界收集保留流的*尾部*，而被截断的 diff 或 JSON 文档只有开头才有用；[`TextRetainer`](../../util/output-retention/README.md) 在 UTF-8 边界上保留开头并报告精确的省略字节数。
 - **转发 `exec.signal`**，因此协作式工具调用预算（`timeoutMs`，由 [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.md) 执行）与调用方取消都会终止进程树。
+- **模型参数不可能变成 `gh` 选项。** pull request 目标发射在 `--` 选项终止符之后，因此即便它形如标志，`gh` 也会当作位置参数读取；同时任何到达命令行的值只要以 `-` 开头就会被拒绝。若缺少这两者，只读工具上的 `--web` 会打开浏览器，而 `gh_pr_comment` 上的 `--edit-last` 会改写用户此前的评论。`gh pr create` 完全不发射位置参数，因此终止符在那里保护不了任何东西，它仅依赖该校验。正文完全不接触命令行：它经 `--body-file -` 从 stdin 送入 `gh`。
 - **子进程环境让 `gh` 退出交互模式**：`NO_COLOR`、`CLICOLOR=0`、`PAGER`/`GH_PAGER=cat`、`GH_PROMPT_DISABLED` 与 `GH_NO_UPDATE_NOTIFIER` 叠加在接缝已清洗的父环境之上，因此分页器不会挂起调用，ANSI 转义也不会污染被解析的 diff。
 
 `gh` 的输出按不可信的传输数据对待。未知 JSON 字段被容忍（`gh` 会跨版本新增字段）；缺失或类型不符的必需字段会以 `GH_UNEXPECTED_OUTPUT` 失败并指明具体字段，包括 `author.login`。
@@ -42,6 +43,8 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 | `GH_UNEXPECTED_OUTPUT` | `gh` 成功了，但 stdout 不是记载的 JSON 或 URL。 |
 | `GH_ABORTED` | 工具调用超时或调用方取消中断了本次调用。 |
 
+`GH_FAILED` 消息会引用 `gh` stderr 的第一行。当保留的尾部已丢失开头时，摘录可能从句子中间开始，因此会加上 `stderr tail:` 前缀，而不是当作 `gh` 消息的开头呈现。
+
 每个错误码都由 `GithubError`（`HarnessError` 的子类）携带，因此注册表会在 `isError` 结果上公开 `{ name, code }`，权限、重试与 UI 层无需解析消息即可分支。
 
 ## 对外动作纪律
@@ -49,12 +52,14 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 `gh_pr_create` 与 `gh_pr_comment` 会发布内容。三重机制让它们保持审慎：
 
 1. 它们的**描述**声明会发布到 GitHub，且只有用户在本次对话中提出要求时才调用。
-2. 本包注册一个 **`tools/pre-execute` 监听器**，恰好对这两个名字返回 `{ kind: 'ask' }`（其他调用一律通过 `next()` 委派）。门禁与工具同处一包，因此任何组合都无法只挂载工具而绕过它。
+2. 本包注册一个 **`tools/pre-execute` 监听器**。每次调用都先通过 `next()` 委派；随后监听器仅对这两个名字把下游的 `allow` 转成 `{ kind: 'ask' }`，其他决定与其他工具一概不动。门禁与工具同处一包，因此任何组合都无法只挂载工具而绕过它。
 3. **基础 bundle 中整行以 `disabled: true` 发布**，因此该面是按部署选择加入的。
+
+门禁在抛出询问前会先通过 `next()` 委派，因此兄弟策略的拒绝得以保留：询问只会叠加在原本将要放行的决定之上。
 
 **无人能回答的询问就是拒绝。** 当没有挂载审批支持时，`ctx.tools` 会把 `ask` 变成拒绝；而已挂载的审批服务在没有应答方时也会拒绝。因此在 headless 组合中两个对外工具始终失败，消息即其询问理由；只有挂载了审批通道的产品——桌面与 Web 界面——才能完成它们。这是刻意的失败关闭策略；无密钥快照固定了该拒绝的对话记录。
 
-发布授权在带外确立的部署（无法回答提示的 CI 机器人）可设置 `requireApproval: false`。这是在没有通道时运行对外工具的唯一方式，因为本仓库的审批接缝没有自动批准设置：它的 `never` 策略是拒绝而非放行。
+不存在关闭该门禁的配置。需要发布的非交互式组合应自行组合一个 `ApprovalService` 应答方——本包的审批测试展示了它的形态——因为目前没有任何随包发布的应答方服务于 headless 组合。不想编写应答方的部署就不挂载这些工具。
 
 ## 配置
 
@@ -64,9 +69,9 @@ harness 不持有任何 GitHub 凭据。`gh` 读取 `gh auth login` 为它保存
 | `timeoutMs` | `60000` | 四个工具上的协作式工具调用超时预算（毫秒）。 |
 | `graceMs` | `3000` | 交给子进程接缝的终止升级宽限期；上限为 `MAX_TIMER_DELAY_MS`。 |
 | `stderrMaxBytes` | `65536` | `GH_FAILED` 消息中引用的 stderr 尾部保留上限。 |
-| `requireApproval` | `true` | `gh_pr_create` 与 `gh_pr_comment` 运行前是否请求审批。 |
+| `maxBodyBytes` | `65536` | 模型撰写的 pull request 或评论正文的上限。正文经 stdin 到达 `gh`，因此它约束的是一次调用发布的内容，而不是参数向量。 |
 
-8192 字节的正文上限与元数据响应的 1 MiB 上限是固定的而非可配置：两者约束的都是 GitHub 自身已有上限的字段，而超出后者意味着 `gh` 返回了工具根本无法读取的内容。
+工具*读回*正文时的 8192 字节上限、发出标题的 1 KiB 上限，以及元数据响应的 1 MiB 上限都是固定的而非可配置。前两者约束的是 GitHub 自身已有上限的字段（标题还额外约束参数向量）；超出最后一项则意味着 `gh` 返回了工具根本无法读取的内容。
 
 ```yaml
 - id: tool-github
@@ -185,6 +190,7 @@ author: <login>
 - **没有 webhook、GitHub App 或 Action 打包**——本包是 CLI 的消费方。把 harness *作为* GitHub Action 运行需要 stream-json 自动化面，响应 webhook 需要服务端事件入口；两者都不在这里。
 - **令牌环境变量不会到达 `gh`**——子进程接缝会从每个子进程中清洗凭据形状的名字（`*TOKEN*`、`*KEY*`、`*SECRET*`、`*PASSWORD*`），因此为 harness 设置的 `GH_TOKEN`/`GITHUB_TOKEN` 在子进程中不存在。`gh` 必须通过 `gh auth login`（钥匙串或它自己的配置）完成认证。必须转发令牌的部署应通过 [`ctx.credentials`](../../credentials/credentials/README.md) 显式进行；本包不新增任何凭据面。
 - **`gh` 必须在 PATH 上**——对于 PATH 之外的安装没有 `ghCommand` 覆盖项。接缝的查找是唯一的解析路径，而没有消费方的配置项属于臆测。
-- **`pr` 参数原样传给 `gh`**——`gh` 会解析数字、URL 或分支名，且分支名按 `gh` 自己的规则匹配，因此有歧义或形如前缀的分支会按 `gh` 的方式解析。工具不添加自己的匹配，也不做消歧。
+- **正文是设上限而非分块**——`maxBodyBytes` 会拒绝超长的 pull request 或评论正文，而不是拆分或截断它，因为悄悄变短的已发布正文比一次模型可以据此行动的拒绝更糟。
+- **`pr` 参数由 `gh` 解析，而非由工具解析**——在通过校验并置于选项终止符之后，数字、URL 或分支名按 `gh` 自己的规则匹配，因此有歧义或形如前缀的分支会按 `gh` 的方式解析。工具不添加自己的匹配，也不做消歧。工具保证的是：该值一定被当作目标读取，绝不会被当作选项。
 - **被截断的 diff 无法从结果中恢复**——被省略的字节是丢弃而非落盘，因此被截断的 diff 需要通过读取变更文件来跟进。像搜索工具那样把完整 diff 经 `ctx.spillStore` 落盘的做法，推迟到有消费方需要时再做。
-- **在没有审批通道的组合中，对外工具无法运行**，除非设置 `requireApproval: false`，原因见上文的对外动作纪律一节。本仓库的审批接缝没有可依赖的自动批准策略。
+- **没有任何随包发布的应答方服务于 headless 组合**——对外工具在那里始终拒绝，且不存在绕过开关。需要它们的部署应自行组合 `ApprovalService` 应答方（本包的审批测试展示了它的形态），或者干脆不挂载它们；审批接缝没有可回退的自动批准策略，而 `never` 是拒绝而非放行。

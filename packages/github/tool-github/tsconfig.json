@@ -40,6 +40,9 @@
     },
     {
       "path": "../../util/timeout"
+    },
+    {
+      "path": "../../interaction/user-approval"
     }
   ]
 }
