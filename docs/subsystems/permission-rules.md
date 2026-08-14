@@ -36,6 +36,8 @@ interface RuleMatcher {
 }
 ```
 
+Each table compiles its `pathGlob` patterns once — the configured rules when the plugin mounts, the grants when the settings namespace commits — so judging a call only runs finished patterns. A path longer than 4096 characters is a non-match decided before the pattern runs: `**` compiles to `.*`, whose cost grows superlinearly in the path length, and the path comes from model-chosen arguments on a waterfall every tool call passes through. The bound sits just above POSIX `PATH_MAX`, so no path a filesystem tool could act on reaches it.
+
 A rule is a matcher plus the decision it contributes. A grant is a matcher and nothing else — it cannot express `deny` or `ask`, so recording one can never tighten policy.
 
 ```ts type-equiv
@@ -148,5 +150,5 @@ evaluate(call: RuleCall): RuleDecision | undefined
 async addGrant(grant: Grant): Promise<void>
 ```
 
-Source: [`packages/interaction/permission-rules/src/index.ts:65`](../../packages/interaction/permission-rules/src/index.ts)
+Source: [`packages/interaction/permission-rules/src/index.ts:68`](../../packages/interaction/permission-rules/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -220,9 +220,10 @@ async function requestVerdict(
       .map(block => block.text)
       .join(''))
   } catch (error: unknown) {
-    // Only cancellation throws here — the LLM seam reports a provider failure as
-    // a terminal `finish` chunk — so the thrown value is a `TimeoutReason` or
-    // the caller's abort reason, and its stringification names both kind and cause.
+    // Only cancellation or a dispatch-time failure throws here — the LLM seam
+    // reports provider failures after dispatch as a terminal `finish` chunk. A
+    // cancellation's thrown value is a `TimeoutReason` or the caller's abort
+    // reason, and its stringification names both kind and cause.
     return { verdict: 'defer', reason: `the review request failed: ${String(error)}` }
   }
 }

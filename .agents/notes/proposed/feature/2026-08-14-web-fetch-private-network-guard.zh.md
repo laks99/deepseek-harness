@@ -14,7 +14,7 @@ Status: proposed
 
 为 `dsh-web-fetch-http` 新增 `private-network.ts` 模块：
 
-- `isPublicAddress(ip)` 使用 `node:net` 的 `BlockList`，依据一份固定的地址范围集合来判断某个字面 IPv4/IPv6 地址是公开还是私有：loopback、unspecified 地址、RFC1918、link-local、CGNAT（RFC 6598）、unique-local 与 multicast。`BlockList` 会自动将 v4-mapped IPv6 字面量（`::ffff:a.b.c.d` 或其十六进制形式）与 IPv4 规则相匹配，因此无需为这种情况单独添加 v6 条目。
+- `isPublicAddress(ip)` 使用 `node:net` 的 `BlockList`，依据一份固定的地址范围集合来判断某个字面 IPv4/IPv6 地址是公开还是私有：loopback、"本网络"（`0.0.0.0/8`）、RFC1918、link-local、CGNAT（RFC 6598）、unique-local 与 multicast。`BlockList` 会自动将 v4-mapped IPv6 字面量（`::ffff:a.b.c.d` 或其十六进制形式）与 IPv4 规则相匹配，因此无需为这种情况单独添加 v6 条目。而那些不享有该待遇、却能内嵌任意 IPv4 地址的 IPv6 形式则按前缀整体拦截——v4-compatible `::/96`、6to4 `2002::/16` 与 Teredo `2001::/32`——否则它们都能通过 IPv4 规则永远看不到的前缀指向 loopback 或 RFC1918 目标。NAT64 `64:ff9b::/96` 被刻意排除：它正是纯 v6 网络访问普通公网 IPv4 站点的方式，拦截它会拒绝合法的公网目标。
 - `resolvePublicAddress(hostname, { allowPrivateNetwork })` 解析并返回某个主机名的**每一个**候选地址（而非只返回一个）——字面 IP 主机名会被直接分类，不发起 DNS 调用；否则，每条 A/AAAA 应答都通过 `dns.promises.lookup(hostname, { all: true, order: 'verbatim' })` 获取。会检查每一个候选地址，而不仅仅是第一个，因此当某个主机名的 DNS 应答中混有公开地址与私有地址时，整体都会被拒绝。拒绝时会抛出 `WebError`，错误码为 `PRIVATE_NETWORK_BLOCKED`，并在消息中指明被拒绝的主机以及 `allowPrivateNetwork` 配置开关；DNS 解析失败则映射为 `WEB_PROVIDER_ERROR`。
 - `pinnedDispatcher(resolved)` 构建一个 undici `Agent`，其 `connect.lookup` 会忽略被要求解析的任何主机名，始终应答已经验证过的**完整候选集合**——当连接器请求全部地址时，返回的是每一个成员，而不只是其中一个。这样既消除了 TOCTOU（check-then-use）缺口（连接实际打开的地址可以证明是检查通过的地址之一，绝不会是第二次、且可能已被重绑定的解析结果），又为双栈主机保留了在已验证候选地址之间的 Happy Eyeballs 故障转移——因为每个成员都通过了相同的校验。
 
@@ -38,15 +38,16 @@ Node 的全局 `fetch` 就是 undici 的 fetch，它在标准 `RequestInit` 字�
 
 ## 验收标准
 
-- `isPublicAddress` 将 loopback、unspecified 地址、RFC1918、link-local、CGNAT、unique-local 与 multicast 地址（v4 与 v6，包括点分十进制与十六进制两种形式的 v4-mapped v6）判定为私有，将这些范围之外的地址判定为公开；边界情况需依据独立的 CIDR 实现验证，而不仅仅依据本包自身构造的地址范围。
+- `isPublicAddress` 将 loopback、"本网络"、RFC1918、link-local、CGNAT、unique-local 与 multicast 地址判定为私有，同时把内嵌 v4 的各种 IPv6 形式——v4-mapped（点分十进制与十六进制两种形式）、v4-compatible、6to4 与 Teredo——一并判定为私有，而 NAT64 保持公开；这些范围之外的地址判定为公开，边界情况需依据独立的 CIDR 实现验证，而不仅仅依据本包自身构造的地址范围。
 - `resolvePublicAddress` 对字面 IP 主机名直接分类（不发起 DNS 调用），对非字面主机名通过 `dns.promises.lookup` 解析，检查每一个候选地址；当任一候选地址为私有且未设置该选项时，抛出 `PRIVATE_NETWORK_BLOCKED`，并在消息中指明主机与 `allowPrivateNetwork`。
 - 默认情况下，`HttpFetchProvider.fetch()` 会拒绝访问一个真实的 loopback 服务器；设置 `allowPrivateNetwork: true` 后可以正常访问。同源重定向链中，第二跳会独立于第一跳重新验证，即便第一跳通过了检查，后一跳仍可能被拦截。一个专门的端到端测试证明连接确实被钉定（而非重新解析）：一个无法解析的主机名，在其地址被 mock 并通过验证后，仍能到达一个真实的 loopback 服务器。
 - `pinnedLookup` 对 `{ all: true }` 请求会应答每一个通过验证的候选地址，而不只是一个，从而让双栈主机保留故障转移路径。
 - 插件 `Config` 中 `allowPrivateNetwork` 的默认值为 `false`，需通过真实的、由 Loader 组合而成的插件验证，而不仅是提供方构造函数。
+- 一个无需密钥的 ACP 快照（`web-fetch-private-blocked`）在默认设置下驱动完整组装的应用，钉定模型真正读到的拒绝文本，包括工具注册表加上的 `Error: ` 前缀，以及 `tool/result` 上持久化的 `PRIVATE_NETWORK_BLOCKED` 代码。
 - 该包 `src/` 目录的按文件覆盖率达到 100%。
 
 ## 风险
 
-固定的地址范围列表并非完整的 IANA 特殊用途注册表——文档专用地址范围、基准测试地址范围与隧道前缀不在拦截之列。安全模型更严格的部署需要在该提供方之外自行补充检查。该防护没有按域名的白名单，也没有代理跳策略；使用代理转发出站请求的部署不会得到该防护的特别校验。每跳使用一个全新的 `undici.Agent` 放弃了跨跳的连接复用，以换取"每跳钉定地址无歧义"这一安全属性——该包本来就是逐跳重新抓取，并非高吞吐代理，因此这一代价可以接受。
+固定的地址范围列表并非完整的 IANA 特殊用途注册表——文档专用地址范围与基准测试地址范围不在拦截之列，NAT64 也是刻意排除的。安全模型更严格的部署需要在该提供方之外自行补充检查。该防护没有按域名的白名单，也没有代理跳策略；使用代理转发出站请求的部署不会得到该防护的特别校验。每跳使用一个全新的 `undici.Agent` 放弃了跨跳的连接复用，以换取"每跳钉定地址无歧义"这一安全属性——该包本来就是逐跳重新抓取，并非高吞吐代理，因此这一代价可以接受。
 
 钉定机制依赖 Node 的全局 `fetch()` 认可一个由本防护直接导入的 userland `undici` 包所构建的 `dispatcher`——这与每个 Node 运行时内部捆绑、作为全局 `fetch` 使用的 undici 版本是不同的副本。目前没有任何机制检测这两者出现分歧；如果未来某个 Node 版本内部捆绑的 undici 不再接受（或改变了语义）userland `Agent` 的 `dispatcher`／`connect.lookup`，钉定可能会静默失效——退化为连接器自身的 DNS 解析——而不是显式报错。这是最可能出现静默退化的路径，需要针对受支持的 Node 版本做兼容性检查。

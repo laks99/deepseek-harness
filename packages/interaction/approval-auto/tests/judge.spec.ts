@@ -175,6 +175,15 @@ describe('parseVerdict', () => {
     expect(outcome.reason.endsWith('…')).toBe(true)
   })
 
+  it('cuts a long reason between code points, so a surrogate pair is never split', () => {
+    const outcome = parseVerdict(JSON.stringify({ verdict: 'deny', reason: '🙈'.repeat(MAX_REASON_CHARS * 2) }))
+
+    expect(outcome.verdict).toBe('deny')
+    expect(outcome.reason).toBe(`${'🙈'.repeat(MAX_REASON_CHARS - 1)}…`)
+    // oxlint-disable-next-line typescript/no-misused-spread -- counting code points is the assertion
+    expect([...outcome.reason]).toHaveLength(MAX_REASON_CHARS)
+  })
+
   it('bounds a reason it writes itself, so an oversized verdict value cannot ride along', () => {
     const outcome = parseVerdict(JSON.stringify({ verdict: 'z'.repeat(MAX_REASON_CHARS * 3), reason: 'ok' }))
 

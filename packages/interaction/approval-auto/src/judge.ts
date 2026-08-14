@@ -131,18 +131,25 @@ export function buildReviewPrompt(subject: ReviewSubject): string {
 }
 
 /**
- * Maximum characters of one reason. `maxOutputTokens` bounds the whole reply,
+ * Maximum code points of one reason. `maxOutputTokens` bounds the whole reply,
  * but the reason alone becomes model-visible refusal text and a durable audit
  * field, so it takes its own bound — over the COMPLETE result, ellipsis
- * included. Fixed rather than configured: it protects two harness surfaces, not
- * a deployment-varying budget.
+ * included. Code points, not UTF-16 units, so a cut never splits a surrogate
+ * pair into halves the model and the session log would both carry as
+ * replacement characters; an all-astral reason therefore occupies up to twice
+ * as many UTF-16 units. Fixed rather than configured: it protects two harness
+ * surfaces, not a deployment-varying budget.
  */
 export const MAX_REASON_CHARS = 200
 
 /** The first non-blank line of one reason, trimmed and bounded; empty when it has none. */
 function boundReason(reason: string): string {
   const line = reason.split('\n').map(part => part.trim()).find(part => part.length > 0) ?? ''
-  return line.length <= MAX_REASON_CHARS ? line : `${line.slice(0, MAX_REASON_CHARS - 1)}…`
+  // The rule's grapheme-cluster alternative would let one reason occupy far more of both bounded
+  // surfaces, and splitting a ZWJ sequence yields separate emoji rather than an invalid string.
+  // oxlint-disable-next-line typescript/no-misused-spread -- code points are the intended cut unit
+  const points = [...line]
+  return points.length <= MAX_REASON_CHARS ? line : `${points.slice(0, MAX_REASON_CHARS - 1).join('')}…`
 }
 
 /** One deferral the judge itself owns, because the reply did not decide. */

@@ -56,11 +56,25 @@ describe('approval-auto invariants', () => {
 
   it.each<[string, Record<string, unknown>, RegExp]>([
     ['a verdict this build cannot act on', { verdict: 'escalate' }, /unknown verdict "escalate"/],
-    ['an empty reason', { reason: '' }, /carries an empty reason/],
+    ['an empty reason', { reason: '' }, /carries no usable reason \(""\)/],
   ])('rejects a record carrying %s', async (_name, overrides, expected) => {
     const ctx = await setup()
 
     expect(() => { ctx.emit('session/event', {} as Session, record(overrides)) }).toThrow(expected)
+  })
+
+  // A foreign build's record reaches this one through a durable file, so a
+  // field this build requires may simply be absent. That must read as this
+  // package's own invariant failure, not as a TypeError from the reader.
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['no reason field', { toolName: 'bash', verdict: 'allow' }, /carries no usable reason \(undefined\)/],
+    ['a non-string reason', { toolName: 'bash', verdict: 'allow', reason: 7 }, /carries no usable reason \(7\)/],
+    ['no verdict field', { toolName: 'bash', reason: 'reads only' }, /unknown verdict undefined/],
+    ['a non-string verdict', { toolName: 'bash', verdict: 3, reason: 'reads only' }, /unknown verdict 3/],
+  ])('reports a malformed foreign record carrying %s as its own failure', async (_name, data, expected) => {
+    const ctx = await setup()
+
+    expect(() => { ctx.emit('session/event', {} as Session, auditEvent(data)) }).toThrow(expected)
   })
 
   it('rejects a restored log whose record this build cannot read', async () => {

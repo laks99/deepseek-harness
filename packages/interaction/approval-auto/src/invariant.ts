@@ -16,22 +16,26 @@ export const name = 'approval-auto-invariant'
 export const inject = ['invariants']
 
 /** The verdict vocabulary this build can act on. */
-const VERDICTS: ReadonlySet<AutoReviewVerdict> = new Set<AutoReviewVerdict>(['allow', 'deny', 'defer'])
+const VERDICTS: ReadonlySet<string> = new Set<AutoReviewVerdict>(['allow', 'deny', 'defer'])
 
 /**
  * Check one audit record. The event is marked ignorable, so a session restored
  * from a log another build wrote may legitimately reach this build carrying a
  * verdict it does not know — that is the case worth reporting, because a
  * transcript reader would otherwise present an escalation outcome nobody can
- * interpret.
+ * interpret. That same durable-file path can deliver a record missing a field
+ * this build requires, so each one is read as `unknown`: a malformed record
+ * must fail as this package's named invariant, not as a TypeError raised while
+ * reading it.
  */
 function validateEvent(event: SessionEvent, fail: InvariantFailure): void {
   if (event.type !== 'approval/auto-review') return
-  if (!VERDICTS.has(event.data.verdict)) {
-    fail(`approval/auto-review names unknown verdict ${JSON.stringify(event.data.verdict)}`)
+  const { toolName, verdict, reason }: { toolName?: unknown; verdict?: unknown; reason?: unknown } = event.data
+  if (typeof verdict !== 'string' || !VERDICTS.has(verdict)) {
+    fail(`approval/auto-review names unknown verdict ${JSON.stringify(verdict)}`)
   }
-  if (event.data.reason.length === 0) {
-    fail(`approval/auto-review for tool ${JSON.stringify(event.data.toolName)} carries an empty reason`)
+  if (typeof reason !== 'string' || reason.length === 0) {
+    fail(`approval/auto-review for tool ${JSON.stringify(toolName)} carries no usable reason (${JSON.stringify(reason)})`)
   }
 }
 

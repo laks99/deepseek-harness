@@ -36,6 +36,8 @@ interface RuleMatcher {
 }
 ```
 
+每张表的 `pathGlob` 模式只编译一次——配置规则在插件挂载时编译，授权在 settings 命名空间提交时编译——因此判定一次调用只运行已编译好的模式。长度超过 4096 个字符的路径在模式运行之前就判为不匹配：`**` 会编译为 `.*`，其开销随路径长度超线性增长，而路径来自模型选择的参数，且每一次工具调用都要经过这条 waterfall。该上界略高于 POSIX `PATH_MAX`，因此文件系统工具真正能操作的路径都不会触及。
+
 规则是匹配器加上它贡献的判定。授权只是匹配器本身——它无法表达 `deny` 或 `ask`，因此记录一条授权绝不可能收紧策略。
 
 ```ts type-equiv
@@ -148,5 +150,5 @@ evaluate(call: RuleCall): RuleDecision | undefined
 async addGrant(grant: Grant): Promise<void>
 ```
 
-Source: [`packages/interaction/permission-rules/src/index.ts:65`](../../packages/interaction/permission-rules/src/index.ts)
+Source: [`packages/interaction/permission-rules/src/index.ts:68`](../../packages/interaction/permission-rules/src/index.ts)
 <!-- END GENERATED cordis-surface -->

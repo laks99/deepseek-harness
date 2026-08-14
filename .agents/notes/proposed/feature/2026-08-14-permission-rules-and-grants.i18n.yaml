@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-08-14-permission-rules-and-grants.md
-2026-08-14-permission-rules-and-grants.md: 9bcece9da7a343ea4a6801fc158048cae91bf134
-2026-08-14-permission-rules-and-grants.zh.md: fc6b3874684a74b901e8f396730f73c91962db61
+2026-08-14-permission-rules-and-grants.md: 4415c7799b7d41efb3d0a6c9e1745474e0d7fc69
+2026-08-14-permission-rules-and-grants.zh.md: 1ef4ac9e59e34dee2dceb5ca892fe178e3a57e66

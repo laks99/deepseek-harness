@@ -19,23 +19,32 @@ import { WebError } from '@deepseek-ai/dsh-web'
 
 /**
  * Build the fixed set of non-public IPv4/IPv6 ranges this provider refuses by
- * default: loopback, the unspecified address, RFC1918 private space,
- * link-local, CGNAT (RFC 6598), unique-local, and multicast. `BlockList`
- * matches a v4-mapped IPv6 literal (`::ffff:a.b.c.d`) against the IPv4 rules
- * automatically, so v4-mapped addresses need no separate v6 entries.
+ * default: loopback, "this network", RFC1918 private space, link-local, CGNAT
+ * (RFC 6598), unique-local, and multicast, plus the IPv6 forms that carry an
+ * arbitrary IPv4 address inside a v6 literal. `BlockList` matches a v4-mapped
+ * IPv6 literal (`::ffff:a.b.c.d`) against the IPv4 rules automatically, so
+ * v4-mapped addresses need no separate v6 entries; the deprecated
+ * v4-compatible form (`::a.b.c.d`), 6to4, and Teredo do not get that treatment
+ * and are blocked wholesale, because each can name any IPv4 target — including
+ * a loopback or RFC1918 one — through a prefix the IPv4 rules never see.
+ *
+ * NAT64 (`64:ff9b::/96`) is deliberately absent: it is the standard way a
+ * v6-only client reaches ordinary public IPv4 sites, so blocking it would
+ * refuse legitimate public targets on those networks.
  */
 function buildPrivateNetworks(): BlockList {
   const list = new BlockList()
   list.addSubnet('127.0.0.0', 8, 'ipv4') // loopback
-  list.addAddress('0.0.0.0', 'ipv4') // unspecified
+  list.addSubnet('0.0.0.0', 8, 'ipv4') // "this network", including the unspecified address
   list.addSubnet('10.0.0.0', 8, 'ipv4') // RFC1918
   list.addSubnet('172.16.0.0', 12, 'ipv4') // RFC1918
   list.addSubnet('192.168.0.0', 16, 'ipv4') // RFC1918
   list.addSubnet('169.254.0.0', 16, 'ipv4') // link-local
   list.addSubnet('100.64.0.0', 10, 'ipv4') // CGNAT
   list.addSubnet('224.0.0.0', 4, 'ipv4') // multicast
-  list.addAddress('::', 'ipv6') // unspecified
-  list.addAddress('::1', 'ipv6') // loopback
+  list.addSubnet('::', 96, 'ipv6') // v4-compatible, including :: unspecified and ::1 loopback
+  list.addSubnet('2001::', 32, 'ipv6') // Teredo
+  list.addSubnet('2002::', 16, 'ipv6') // 6to4
   list.addSubnet('fe80::', 10, 'ipv6') // link-local
   list.addSubnet('fc00::', 7, 'ipv6') // unique-local
   list.addSubnet('ff00::', 8, 'ipv6') // multicast

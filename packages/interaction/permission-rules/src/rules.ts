@@ -87,6 +87,17 @@ export function collapseCommand(value: string): string {
   return value.trim().replace(/\s+/gu, ' ')
 }
 
+/**
+ * Maximum length of a path a `pathGlob` is tested against; a longer candidate
+ * is a non-match and the pattern never runs. A glob's `**` compiles to `.*`,
+ * whose matching cost grows superlinearly in the path length, and the path
+ * comes from model-chosen tool arguments on the `tools/pre-execute` waterfall —
+ * the bound keeps one hostile argument from stalling every tool call. It sits
+ * just above POSIX `PATH_MAX`, so no path a filesystem tool could act on
+ * reaches it. A security invariant, not a deployment tunable.
+ */
+export const MAX_GLOB_PATH_CHARS = 4096
+
 /** One glob token as its regular-expression fragment. */
 function globFragment(token: string): string {
   if (token === '**/') return '(?:.*/)?'
@@ -96,16 +107,42 @@ function globFragment(token: string): string {
 }
 
 /**
- * Match one path against a `*`/`**` glob.
- * @param pattern - the configured glob; `*` stops at `/`, `**` does not, and a
- * globstar segment (`**` with its slash) also matches zero segments, so a
- * pattern opening with one selects a root-level file too.
- * @param value - the path argument to test.
- * @returns whether the whole path matches the whole pattern.
+ * Compile one `*`/`**` glob to its anchored pattern: `*` stops at `/`, `**`
+ * does not, a globstar segment (`**` with its slash) also matches zero
+ * segments so a pattern opening with one selects a root-level file too, and
+ * every other character stays literal.
  */
-export function matchesGlob(pattern: string, value: string): boolean {
+function compileGlob(pattern: string): RegExp {
   const source = [...pattern.matchAll(GLOB_TOKEN)].map(([token]) => globFragment(token)).join('')
-  return new RegExp(`^${source}$`, 'u').test(value)
+  return new RegExp(`^${source}$`, 'u')
+}
+
+/**
+ * One matcher with its `pathGlob` already compiled. Building the pattern is the
+ * only non-trivial work a match does, and both tables that hold matchers are
+ * fixed between changes — the configured rules for the plugin's lifetime, the
+ * grants until the settings namespace commits — so the pattern is built once
+ * per row and each judged call only runs it.
+ */
+export interface CompiledMatcher<T extends RuleMatcher> {
+  /** The source rule or grant. */
+  readonly matcher: T
+  /** The anchored pattern for `matcher.pathGlob`, absent when the row declares none. */
+  readonly pathPattern: RegExp | undefined
+}
+
+/**
+ * Compile one table of rules or grants. The result is what every later call is
+ * judged against, so a caller holding one has already paid the whole per-row
+ * cost; recompiling belongs at the point the table itself changes.
+ * @param matchers - the configured rows, in declaration order.
+ * @returns one compiled entry per row, in the same order.
+ */
+export function compileRules<T extends RuleMatcher>(matchers: readonly T[]): readonly CompiledMatcher<T>[] {
+  return matchers.map(matcher => ({
+    matcher,
+    pathPattern: matcher.pathGlob === undefined ? undefined : compileGlob(matcher.pathGlob),
+  }))
 }
 
 /** One string-valued argument of a call, or undefined when it is absent or another type. */
@@ -127,22 +164,25 @@ function pathArgument(args: JsonValue): JsonValue | undefined {
 }
 
 /**
- * Whether one matcher selects one call.
- * @param matcher - a configured rule or a stored grant.
+ * Whether one compiled matcher selects one call. A path longer than
+ * {@link MAX_GLOB_PATH_CHARS} is a non-match, decided before the pattern runs.
+ * @param compiled - a compiled rule or grant from {@link compileRules}.
  * @param call - the tool call to judge.
  * @returns whether every field the matcher declares holds for this call.
  */
-export function matchesMatcher(matcher: RuleMatcher, call: RuleCall): boolean {
+export function matchesCompiled(compiled: CompiledMatcher<RuleMatcher>, call: RuleCall): boolean {
+  const { matcher, pathPattern } = compiled
   if (matcher.tool !== call.toolName) return false
   if (matcher.commandPrefix !== undefined) {
     const command = stringArgument(call.args, 'command')
     if (command === undefined) return false
     if (!collapseCommand(command).startsWith(collapseCommand(matcher.commandPrefix))) return false
   }
-  if (matcher.pathGlob !== undefined) {
+  if (pathPattern !== undefined) {
     const path = pathArgument(call.args)
     if (typeof path !== 'string') return false
-    if (!matchesGlob(matcher.pathGlob, path)) return false
+    if (path.length > MAX_GLOB_PATH_CHARS) return false
+    if (!pathPattern.test(path)) return false
   }
   return true
 }
@@ -152,14 +192,15 @@ export function matchesMatcher(matcher: RuleMatcher, call: RuleCall): boolean {
  * restrictive wins: `deny` outranks `ask`, which outranks `allow`. Ties go to
  * the earliest matching row, so declaration order chooses the reason but never
  * the action.
- * @param rules - the deployment's configured table, in declaration order.
+ * @param rules - the deployment's compiled table, in declaration order.
  * @param call - the tool call to judge.
  * @returns the winning decision, or undefined when no rule selects the call.
  */
-export function foldRules(rules: readonly Rule[], call: RuleCall): RuleDecision | undefined {
+export function foldRules(rules: readonly CompiledMatcher<Rule>[], call: RuleCall): RuleDecision | undefined {
   let winner: Rule | undefined
-  for (const rule of rules) {
-    if (!matchesMatcher(rule, call)) continue
+  for (const compiled of rules) {
+    if (!matchesCompiled(compiled, call)) continue
+    const rule = compiled.matcher
     if (winner === undefined || RANK[rule.action] > RANK[winner.action]) winner = rule
   }
   if (winner === undefined) return undefined

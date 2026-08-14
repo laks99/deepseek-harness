@@ -340,6 +340,25 @@ describe('durable grants', () => {
     })
   })
 
+  it('applies a pathGlob grant recorded after an earlier call was already judged', async () => {
+    const path = await settingsDocument()
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(FileSettingsProvider, { path, watch: false })
+    await ctx.plugin(PermissionRuleService, {
+      rules: [{ tool: 'write', pathGlob: 'notes/**', action: 'ask', reason: 'note writes need a human' }],
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    const call = { toolName: 'write', args: { path: 'notes/a/b.md' } }
+
+    expect(ctx.permissionRules.evaluate(call)).toEqual({ action: 'ask', reason: 'note writes need a human' })
+    await ctx.permissionRules.addGrant({ tool: 'write', pathGlob: 'notes/**' })
+    expect(ctx.permissionRules.evaluate(call)).toEqual({ action: 'allow' })
+    expect(ctx.permissionRules.evaluate({ toolName: 'write', args: { path: 'notes/c.md' } }))
+      .toEqual({ action: 'allow' })
+  })
+
   it('leaves a non-matching grant inert', async () => {
     const path = await settingsDocument()
     const ctx = new Context()

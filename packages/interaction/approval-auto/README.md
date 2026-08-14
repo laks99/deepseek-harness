@@ -25,6 +25,8 @@ Configuration is validated at load even while disabled, so a half-specified rout
 
 `tools/pre-execute` listeners run in registration order, and this plugin reviews whatever its own `next()` returns. It therefore has to register BEFORE any plugin whose `ask` it should review — the `dsh-base` patch places its row directly above `permission-rules` for exactly that reason. Mounted after, its `next()` reaches only the registry's default `allow`, and every rule escalation goes to the human unreviewed.
 
+That order also decides what happens further down: a rule's `ask` short-circuits the waterfall, so any later `tools/pre-execute` gate is skipped for that call, and the call still runs when this judge or the human allows it. Register a gate that must judge every call ahead of `permission-rules`.
+
 ## Fail-safe rules
 
 The judge only ever narrows or preserves the pending decision. Each of these returns the caller's original `ask`, unchanged and unannotated, so the composed approval seam decides exactly as it would have without the plugin: a `defer` verdict; a reply that is not exactly one JSON object naming a known verdict and a non-empty reason; a review that timed out or was cancelled; a truncated or otherwise non-`stop` reply; a call with no agent to audit to; a composition with no LLM service; and a session with no route to dispatch through.

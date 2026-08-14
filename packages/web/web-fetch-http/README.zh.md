@@ -48,6 +48,6 @@
 
 ## 已知限制与暂缓事项
 
-- **私有网络防护只覆盖一份固定的地址范围列表，并非完整的 IANA 特殊用途注册表**：loopback、unspecified 地址、RFC1918、link-local、CGNAT（RFC 6598）、unique-local 与 multicast（v4 与 v6，包括 v4-mapped v6）；文档、基准测试与隧道地址范围不受阻止（见 [web 能力 seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)）。它没有代理跳策略，也没有按域名的白名单；有此需求的部署应在该提供方之外自行强制执行。
+- **私有网络防护只覆盖一份固定的地址范围列表，并非完整的 IANA 特殊用途注册表**：loopback、"本网络"（`0.0.0.0/8`）、RFC1918、link-local、CGNAT（RFC 6598）、unique-local 与 multicast，外加那些可携带任意 IPv4 目标的 IPv6 形式：v4-mapped（`::ffff:a.b.c.d`，由 `BlockList` 自身按 IPv4 规则匹配）、v4-compatible（`::/96`）、6to4（`2002::/16`）与 Teredo（`2001::/32`）。NAT64（`64:ff9b::/96`）刻意不予阻止，因为它正是纯 v6 网络访问普通公网 IPv4 站点的方式；文档与基准测试地址范围同样不受阻止（见 [web 能力 seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)）。它没有代理跳策略，也没有按域名的白名单；有此需求的部署应在该提供方之外自行强制执行。
 - **只解码文本内容**：包括 html/xhtml 与 `text/*` 加 JSON/XML 家族；缺少 `Content-Type` 或任何二进制类型都会抛出 `WEB_UNSUPPORTED_CONTENT_TYPE`，可提取文本的 PDF 解码属于明确的暂缓工作。
 - **charset 只来自 `Content-Type` 标头**（默认为 UTF-8）：HTML `<meta charset>` 声明会被忽略；声明但无法识别的 charset 标签会抛出异常，而非回退。

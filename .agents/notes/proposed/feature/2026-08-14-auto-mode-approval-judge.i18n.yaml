@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-08-14-auto-mode-approval-judge.md
-2026-08-14-auto-mode-approval-judge.md: 4ec4bc79923744eaadccf3840c1472998562657f
-2026-08-14-auto-mode-approval-judge.zh.md: 6fc0b3fe40e3a904910d314fe99b3c248aabe015
+2026-08-14-auto-mode-approval-judge.md: 3d00d86bcd59a04a327daae1c541bc94cc45c510
+2026-08-14-auto-mode-approval-judge.zh.md: 025681ec307413f4b01cf7964ca3acf625997e42

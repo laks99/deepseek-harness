@@ -50,6 +50,8 @@ A refusal is the model's notification. Announcing the rule table in the system p
 - `/allow` writes a grant that survives a process restart, is readable in the settings document, and is refused loudly for an unknown or empty tool name.
 - A stored grant suppresses a matching `ask` and leaves a matching `deny` untouched.
 - With no rules and no grants the plugin adds no prompt text and no behavior change; a headless snapshot pins the configured-deny transcript end to end.
+- Each `pathGlob` compiles to its pattern once per table — the configured rules at construction, the grants when the settings namespace commits a new array — so judging a call never builds a `RegExp`. `compileRules` is the exported pure step and `matchesCompiled` takes only its output, which is what makes "compiled once" a property of the types rather than of a call-count assertion.
+- A candidate path longer than 4096 characters is a non-match decided before the pattern runs, so a model-chosen argument cannot make one `**` glob dominate the `tools/pre-execute` waterfall.
 
 ## Risks
 

@@ -48,6 +48,8 @@ Auto 模式需显式启用（`enabled: false`），且在禁用时根本不注�
 - 每次被复核的调用恰好一条 `approval/auto-review` 事件（含 defer），且每条都带 `ignorable`。
 - 挂载在 `permission-rules` 之前时，复核者会复核该规则的 ask；挂载在其后则不会——由组合测试固定。
 - 一份 keyless（无需密钥）的 headless 快照端到端固定该 transcript：一次被复核放行、真正落盘的写入，以及一次被复核拒绝、没有落盘的写入。
+- reason 在 200 长度上界处的截断发生在码点之间，因此模型可见的拒绝文本与审计字段都不可能携带半个代理对。
+- 不变量伴生插件把 `approval/auto-review` 的每个字段都按 `unknown` 读取：另一构建写出的、缺少 `reason` 的记录会以本包命名的不变量失败，而不是抛出 TypeError。
 
 ## 风险
 

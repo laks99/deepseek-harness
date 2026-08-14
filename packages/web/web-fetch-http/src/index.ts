@@ -46,8 +46,9 @@ export interface Config {
   userAgent?: string
   /**
    * When false (default), refuse a fetch target that resolves to a private, loopback,
-   * link-local, CGNAT, unique-local, or multicast address. Set true only for a deployment
-   * that intentionally targets internal services.
+   * link-local, CGNAT, unique-local, or multicast address, or to an IPv6 address that
+   * embeds an arbitrary IPv4 one (v4-mapped, v4-compatible, 6to4, Teredo). Set true only
+   * for a deployment that intentionally targets internal services.
    */
   allowPrivateNetwork?: boolean
 }

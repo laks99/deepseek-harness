@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-08-14-web-fetch-private-network-guard.md
-2026-08-14-web-fetch-private-network-guard.md: 31efe73c54b3d067440f849fbbf4dfc6278fda10
-2026-08-14-web-fetch-private-network-guard.zh.md: bebdcf33c86a7f5754f101266b8324a5084ac78d
+2026-08-14-web-fetch-private-network-guard.md: ee690a144de242d6da834a4e4a1a78907e235ffa
+2026-08-14-web-fetch-private-network-guard.zh.md: 8bf24246d5074035ca3ed79465cdc08576f4b5c3

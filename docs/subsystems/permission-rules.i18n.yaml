@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/permission-rules.md
-permission-rules.md: 52b9255a7ab87f0b35ced0a70c654d4e618d8f3d
-permission-rules.zh.md: 6b0ef712e9fc499a5f11cbe15ba35bc14975c390
+permission-rules.md: 47be90d7fee20df8a7fe3855745db08236a0e5f6
+permission-rules.zh.md: 69a62cc46b827661ac54e35867b2aab45485152a

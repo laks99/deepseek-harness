@@ -48,6 +48,8 @@ The event is the first producer of the envelope's `ignorable` marker, so `Sessio
 - Exactly one `approval/auto-review` event per reviewed call, including deferrals, each marked `ignorable`.
 - Mounted before `permission-rules`, the judge reviews the rule's ask; mounted after, it does not — pinned by a composition test.
 - A keyless headless snapshot pins the end-to-end transcript: one reviewed-allow write that lands and one reviewed-deny write that does not.
+- A reason cut at the 200-unit bound cuts between code points, so neither the model-visible refusal nor the audit field can carry half a surrogate pair.
+- The invariant companion reads every `approval/auto-review` field as `unknown`: a record another build wrote without a `reason` fails as this package's named invariant rather than as a TypeError.
 
 ## Risks
 

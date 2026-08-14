@@ -19,8 +19,8 @@ import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { SettingsScope } from '@deepseek-ai/dsh-settings'
 // Type-only: resolves ctx.commands for the optional command child.
 import type {} from '@deepseek-ai/dsh-commands'
-import { decisionReason, foldRules, matchesMatcher } from './rules.ts'
-import type { Grant, Rule, RuleCall, RuleDecision } from './rules.ts'
+import { compileRules, decisionReason, foldRules, matchesCompiled } from './rules.ts'
+import type { CompiledMatcher, Grant, Rule, RuleCall, RuleDecision } from './rules.ts'
 import {
   PERMISSION_RULES_SETTINGS_NAMESPACE,
   PERMISSION_RULES_SETTINGS_SCHEMA,
@@ -45,6 +45,9 @@ const ALLOW_USAGE = `usage: /${ALLOW_COMMAND} <tool> [command-prefix]`
 
 /** `/allow` input split: the tool name, then the rest of the line verbatim. */
 const ALLOW_INPUT = /^(\S+)(?:\s+(.*))?$/su
+
+/** The grants of a composition with no settings provider; one value, so the compiled table it keys stays cached. */
+const NO_GRANTS: readonly Grant[] = []
 
 /** The {@link PermissionRuleService} config. */
 export interface Config {
@@ -77,6 +80,8 @@ export class PermissionRuleService extends Service {
   static inject = ['tools']
 
   private readonly configuredRules: readonly Rule[]
+  private readonly compiledRules: readonly CompiledMatcher<Rule>[]
+  private compiledGrants: { source: readonly Grant[]; matchers: readonly CompiledMatcher<Grant>[] } | undefined
   private settings: SettingsScope<PermissionRulesSettings> | undefined
 
   constructor(ctx: Context, config: Config) {
@@ -88,6 +93,9 @@ export class PermissionRuleService extends Service {
         throw new Error(`permission-rules: rule ${index} names no tool; every rule must name exactly one tool`)
       }
     }
+    // The configured table cannot change while the plugin is mounted, so its
+    // globs compile here and every judged call runs the finished patterns.
+    this.compiledRules = compileRules(this.configuredRules)
 
     ctx.inject(['settings'], (settingsCtx) => {
       this.settings = settingsCtx.settings.register(
@@ -127,7 +135,20 @@ export class PermissionRuleService extends Service {
    * @returns the stored grants.
    */
   get grants(): readonly Grant[] {
-    return this.settings?.get().grants ?? []
+    return this.settings?.get().grants ?? NO_GRANTS
+  }
+
+  /**
+   * The stored grants with their globs compiled. The settings service swaps one
+   * frozen resolved value per commit, so the compiled table is rebuilt exactly
+   * when the stored array is replaced — not on the calls in between.
+   */
+  private get grantMatchers(): readonly CompiledMatcher<Grant>[] {
+    const source = this.grants
+    if (this.compiledGrants?.source !== source) {
+      this.compiledGrants = { source, matchers: compileRules(source) }
+    }
+    return this.compiledGrants.matchers
   }
 
   /**
@@ -138,9 +159,9 @@ export class PermissionRuleService extends Service {
    * @returns the decision to enforce, or undefined when no rule selects the call.
    */
   evaluate(call: RuleCall): RuleDecision | undefined {
-    const decision = foldRules(this.configuredRules, call)
+    const decision = foldRules(this.compiledRules, call)
     if (decision?.action !== 'ask') return decision
-    return this.grants.some(grant => matchesMatcher(grant, call)) ? { action: 'allow' } : decision
+    return this.grantMatchers.some(grant => matchesCompiled(grant, call)) ? { action: 'allow' } : decision
   }
 
   /**
