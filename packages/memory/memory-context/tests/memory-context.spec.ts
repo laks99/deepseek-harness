@@ -301,15 +301,15 @@ describe('memory context injection', () => {
   it('truncates an over-budget index at a line boundary and says so', async () => {
     const content = `${'a'.repeat(300)}\n${'b'.repeat(300)}\n`
     storeIndex(content)
-    const ctx = await mount({ maxBytes: 700 })
+    const ctx = await mount({ maxBytes: 800 })
     const agent = stubAgent(newSession())
 
     const entered = memoryMessages(await step(ctx, agent))
 
-    expect(Buffer.byteLength(textOf(entered[0]), 'utf8')).toBeLessThanOrEqual(700)
+    expect(Buffer.byteLength(textOf(entered[0]), 'utf8')).toBeLessThanOrEqual(800)
     expect(textOf(entered[0])).toContain('a'.repeat(300))
     expect(textOf(entered[0])).not.toContain('b'.repeat(300))
-    expect(textOf(entered[0])).toContain(`Memory budget 700 bytes: ${MEMORY_INDEX_NAME} truncated from 602 to 301 bytes`)
+    expect(textOf(entered[0])).toContain(`Memory budget 800 bytes: ${MEMORY_INDEX_NAME} truncated from 602 to 301 bytes`)
     // The source identifies the COMPLETE content, so a later session reading
     // the same file back is not told the truncated prefix is something new.
     expect(entered[0]?.source).toMatchObject({ digest: memoryContentSha256(content), bytes: 301 })

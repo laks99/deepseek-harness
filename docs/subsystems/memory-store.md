@@ -2,7 +2,7 @@
 
 English | [中文](memory-store.zh.md)
 
-The durable memory seam — a [capability seam](../glossary.md#capability-seam) that keeps one workspace's notes so a later session starts knowing what an earlier one learned. Three roles ship today: the Service Definition ([dsh-memory](../../packages/memory/memory), `ctx.memoryStore`), one Service Provider ([dsh-memory-local](../../packages/memory/memory-local), owner-private per-workspace files below `DSH_HOME`), and one Consumer — the model-facing `memory` tool (§ Consumers). The Service Definition and provider are separate packages because a synced or remote note store is the anticipated second provider.
+The durable memory seam — a [capability seam](../glossary.md#capability-seam) that keeps one workspace's notes so a later session starts knowing what an earlier one learned. Four packages ship today across the seam's three roles: the Service Definition ([dsh-memory](../../packages/memory/memory), `ctx.memoryStore`), one Service Provider ([dsh-memory-local](../../packages/memory/memory-local), owner-private per-workspace files below `DSH_HOME`), and two Consumers — the model-facing `memory` tool, which is what stores a note (§ Consumers), and [dsh-memory-context](../../packages/memory/memory-context), which loads `MEMORY.md` into the request (§ Loading the index). The Service Definition and provider are separate packages because a synced or remote note store is the anticipated second provider.
 
 Memory is not [agent instructions](../../packages/context/agent-instructions) and not a [spill](spill.md). Agent instructions are files a human wrote and checked in, which the harness reads and never writes; a spill is oversized tool output the model retrieves by locator, with no name and no lifetime beyond its session. Memory is the third thing: notes the *model* writes for its own later self, named by it, stored outside the working tree so they survive a clean checkout and never land in a commit.
 
@@ -112,9 +112,13 @@ type MemoryErrorCode =
   /**
    * The text exceeds the implementation's configured per-file byte cap. The
    * cap is the implementation's, so the seam cannot state it: instead every
-   * implementation MUST name the attempted byte count and the cap in this
-   * error's `message`, and MUST keep host paths out of it, so a Consumer may
-   * pass that message to a model and teach it the deployment's limit.
+   * implementation MUST name the refused file, the attempted byte count, and
+   * the cap in this error's `message`, and MUST keep host paths out of it, so
+   * a Consumer may pass that message to a model and teach it the deployment's
+   * limit. The name is required because one `write` call is not the only thing
+   * a Consumer may have in flight — a Code Mode sub-dispatch writing several
+   * notes gets one message per refusal, and an unnamed one says which cap was
+   * hit but not which note to shorten.
    */
   | 'MEMORY_TOO_LARGE'
   /** Stored memory could not be read, for a reason other than absence. */
@@ -123,7 +127,7 @@ type MemoryErrorCode =
   | 'MEMORY_WRITE_FAILED'
 ```
 
-The per-note byte cap is deliberately not the seam's: an implementation configures it. The seam therefore cannot state the limit, and instead obliges every implementation to name the attempted byte count and the cap in the `MEMORY_TOO_LARGE` message and to keep host paths out of it. That obligation is what lets the tool pass the message through, so the model learns the deployment's limit from the refusal alone.
+The per-note byte cap is deliberately not the seam's: an implementation configures it. The seam therefore cannot state the limit, and instead obliges every implementation to name the refused file, the attempted byte count, and the cap in the `MEMORY_TOO_LARGE` message and to keep host paths out of it. That obligation is what lets the tool pass the message through, so the model learns the deployment's limit from the refusal alone.
 
 ## Consumers
 

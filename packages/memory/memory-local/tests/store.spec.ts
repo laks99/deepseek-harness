@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { MemoryError, MEMORY_INDEX_NAME } from '@deepseek-ai/dsh-memory'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -179,16 +179,26 @@ describe('writeMemoryFile and readMemoryFile', () => {
     await expect(writeMemoryFile(dir, MEMORY_INDEX_NAME, 'index v2\n', CAP)).resolves.toBe(9)
   })
 
-  it('accepts content exactly at the cap and refuses one byte more, naming the cap', async () => {
+  it('accepts content exactly at the cap and refuses one byte more, naming the file, the attempt, and the cap without host paths', async () => {
     const home = await temp('dsh-memory-home-')
-    const dir = workspaceMemoryDir(join(home, 'memory'), await temp('dsh-memory-ws-'))
+    const workspace = await temp('dsh-memory-ws-')
+    const dir = workspaceMemoryDir(join(home, 'memory'), workspace)
 
     await expect(writeMemoryFile(dir, 'deploy.md', 'a'.repeat(CAP), CAP)).resolves.toBe(CAP)
 
     const refusal = writeMemoryFile(dir, 'deploy.md', 'a'.repeat(CAP + 1), CAP)
     await expect(refusal).rejects.toMatchObject({ code: 'MEMORY_TOO_LARGE' })
     await expect(refusal).rejects.toThrow(/maxMemoryFileBytes/)
-    await expect(refusal).rejects.toThrow(new RegExp(String(CAP)))
+    const message = await refusal.then(() => '', (cause: unknown) => (cause as MemoryError).message)
+    // The seam's MEMORY_TOO_LARGE obligation, which the tool passes to a model
+    // verbatim: the refused file, what it attempted, and the cap it exceeded.
+    expect(message).toContain('deploy.md')
+    expect(message).toContain(String(CAP + 1))
+    expect(message).toContain(String(CAP))
+    // …and the other half of that obligation: no host path reaches the model,
+    // neither the store's own location nor the workspace that named it.
+    for (const host of [dir, home, workspace, tmpdir()]) expect(message).not.toContain(host)
+    expect(message.split(/\s+/).filter(word => isAbsolute(word))).toEqual([])
     // The over-cap write left the previous content in place.
     expect(await readMemoryFile(dir, 'deploy.md')).toBe('a'.repeat(CAP))
   })

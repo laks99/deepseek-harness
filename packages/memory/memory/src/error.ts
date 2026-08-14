@@ -21,9 +21,13 @@ export type MemoryErrorCode =
   /**
    * The text exceeds the implementation's configured per-file byte cap. The
    * cap is the implementation's, so the seam cannot state it: instead every
-   * implementation MUST name the attempted byte count and the cap in this
-   * error's `message`, and MUST keep host paths out of it, so a Consumer may
-   * pass that message to a model and teach it the deployment's limit.
+   * implementation MUST name the refused file, the attempted byte count, and
+   * the cap in this error's `message`, and MUST keep host paths out of it, so
+   * a Consumer may pass that message to a model and teach it the deployment's
+   * limit. The name is required because one `write` call is not the only thing
+   * a Consumer may have in flight — a Code Mode sub-dispatch writing several
+   * notes gets one message per refusal, and an unnamed one says which cap was
+   * hit but not which note to shorten.
    */
   | 'MEMORY_TOO_LARGE'
   /** Stored memory could not be read, for a reason other than absence. */

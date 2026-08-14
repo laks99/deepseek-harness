@@ -12,8 +12,8 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import * as MemoryContextInvariant from '@deepseek-ai/dsh-memory-context/invariant'
-// Type-only for the source type; the kind constant is a test-time import, so
-// the companion entry still shares no runtime module with the plugin entry.
+// The kind constant is a test-time import, so the companion entry still shares
+// no runtime module with the plugin entry.
 import { MEMORY_CONTEXT_SOURCE_KIND } from '../src/state.ts'
 import { memoryContentSha256 } from '../src/render.ts'
 
@@ -107,13 +107,17 @@ describe('memory-context invariants', () => {
 
   it('joins a message to the write under the same digest and accepts the complete note', async () => {
     const ctx = await setup()
-    const session = sessionWithSurface([1])
+    // Only the latest message is visible, so the second injection below is the
+    // byte check being exercised rather than the re-injection check refusing.
+    const session = sessionWithSurface([2])
 
     ctx.emit('session/event', session, writeRecord(0, INDEX))
 
-    // The whole note, and a truncated prefix of it, both fit the record.
+    // The complete note carries exactly the bytes the record stored.
     expect(() => { ctx.emit('session/event', session, injected(1, DIGEST, INDEX_BYTES)) }).not.toThrow()
-    expect(() => { ctx.emit('session/event', session, injected(2, OTHER_DIGEST, 20)) }).not.toThrow()
+    // A budget-truncated prefix of that same note carries fewer, under the same
+    // digest, because the digest identifies the COMPLETE content either way.
+    expect(() => { ctx.emit('session/event', session, injected(2, DIGEST, INDEX_BYTES - 10)) }).not.toThrow()
     // A digest this log never recorded a write for has nothing to check against.
     expect(() => { ctx.emit('session/event', session, injected(3, memoryContentSha256('unwritten\n'), 4096)) })
       .not.toThrow()

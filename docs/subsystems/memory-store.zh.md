@@ -2,7 +2,7 @@
 
 [English](memory-store.md) | 中文
 
-持久化记忆 seam —— 一个[能力接缝](../glossary.md#capability-seam)，用于保存某个工作区的笔记，使后续会话一开始就知道先前会话学到了什么。当前发布三个角色：Service Definition（[dsh-memory](../../packages/memory/memory)，`ctx.memoryStore`）、一个 Service Provider（[dsh-memory-local](../../packages/memory/memory-local)，`DSH_HOME` 之下按工作区划分、仅属主可访问的文件），以及一个 Consumer —— 面向模型的 `memory` 工具（见 § Consumers）。Service Definition 与 Provider 是两个独立的包，因为预期的第二个 Provider 是同步式或远程的笔记存储。
+持久化记忆 seam —— 一个[能力接缝](../glossary.md#capability-seam)，用于保存某个工作区的笔记，使后续会话一开始就知道先前会话学到了什么。当前发布四个包，分属该接缝的三种角色：Service Definition（[dsh-memory](../../packages/memory/memory)，`ctx.memoryStore`）、一个 Service Provider（[dsh-memory-local](../../packages/memory/memory-local)，`DSH_HOME` 之下按工作区划分、仅属主可访问的文件），以及两个 Consumer —— 负责存下笔记的、面向模型的 `memory` 工具（见 § Consumers），和把 `MEMORY.md` 载入请求的 [dsh-memory-context](../../packages/memory/memory-context)（见 § Loading the index）。Service Definition 与 Provider 是两个独立的包，因为预期的第二个 Provider 是同步式或远程的笔记存储。
 
 记忆不是 [agent instructions](../../packages/context/agent-instructions)，也不是 [spill](spill.md)。agent instructions 是人写下并提交进仓库的文件，harness 只读不写；spill 是模型按 locator 取回的超大工具输出，没有名称，生命周期也不超出其会话。记忆是第三种东西：由**模型**为它自己的后续实例写下、并由它自己命名的笔记，存放在工作树之外，因此能在一次干净检出后依然存在，也绝不会进入提交。
 
@@ -112,9 +112,13 @@ type MemoryErrorCode =
   /**
    * The text exceeds the implementation's configured per-file byte cap. The
    * cap is the implementation's, so the seam cannot state it: instead every
-   * implementation MUST name the attempted byte count and the cap in this
-   * error's `message`, and MUST keep host paths out of it, so a Consumer may
-   * pass that message to a model and teach it the deployment's limit.
+   * implementation MUST name the refused file, the attempted byte count, and
+   * the cap in this error's `message`, and MUST keep host paths out of it, so
+   * a Consumer may pass that message to a model and teach it the deployment's
+   * limit. The name is required because one `write` call is not the only thing
+   * a Consumer may have in flight — a Code Mode sub-dispatch writing several
+   * notes gets one message per refusal, and an unnamed one says which cap was
+   * hit but not which note to shorten.
    */
   | 'MEMORY_TOO_LARGE'
   /** Stored memory could not be read, for a reason other than absence. */
@@ -123,7 +127,7 @@ type MemoryErrorCode =
   | 'MEMORY_WRITE_FAILED'
 ```
 
-单条笔记的字节上限刻意不归接缝所有：由实现配置。因此接缝无法说出该限制，转而要求每个实现在 `MEMORY_TOO_LARGE` 的 message 中点名尝试写入的字节数与该上限，并把主机路径排除在外。正是这条约定让工具可以把该 message 直接透传，使模型仅凭拒绝信息即可知悉该部署的限制。
+单条笔记的字节上限刻意不归接缝所有：由实现配置。因此接缝无法说出该限制，转而要求每个实现在 `MEMORY_TOO_LARGE` 的 message 中点名被拒的文件、尝试写入的字节数与该上限，并把主机路径排除在外。正是这条约定让工具可以把该 message 直接透传，使模型仅凭拒绝信息即可知悉该部署的限制。
 
 ## Consumers
 
