@@ -891,6 +891,41 @@
       "source": "packages/attachment/attachment/src/types.ts"
     },
     {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "ArtifactMediaType",
+      "source": "packages/artifact/artifact/src/media.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "ArtifactRecord",
+      "source": "packages/artifact/artifact/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "SaveArtifact",
+      "source": "packages/artifact/artifact/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "StoredArtifact",
+      "source": "packages/artifact/artifact/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "ArtifactSavedEventData",
+      "source": "packages/artifact/artifact/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "ArtifactErrorCode",
+      "source": "packages/artifact/artifact/src/error.ts"
+    },
+    {
+      "doc": "docs/subsystems/artifact-store.md",
+      "symbol": "Config",
+      "source": "packages/artifact/artifact-local/src/index.ts"
+    },
+    {
       "doc": "docs/subsystems/shell.md",
       "symbol": "ShellExecRequest",
       "source": "packages/shell/shell/src/types.ts"
