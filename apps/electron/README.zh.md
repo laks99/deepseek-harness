@@ -29,17 +29,21 @@ rm -rf ~/Library/Caches/electron
 pnpm --dir apps/electron install
 ```
 
+CI 完全不会下载该二进制文件——没有任何任务会打开窗口——因此其工作流设置了 `ELECTRON_SKIP_BINARY_DOWNLOAD`。
+
 ## 状态
 
 未签名的开发者外壳，仅支持 macOS。没有代码签名身份，没有公证，也没有已打包的 `.app` 可分发产物——只能通过 `electron .` 从源码检出运行。
 
 ## 安全
 
-该窗口加载的是一个实时、面向网络的 `dsh web` 页面，其中包含渲染出的 agent/模型输出，这些内容并非完全可信。`windowOptions()` 禁用了 Node 集成、隔离了 preload 上下文，并启用了 Chromium 的渲染器沙箱（见"测试"一节）。`main.ts` 还会拒绝所有 `window.open` 式弹窗（转而通过 `shell.openExternal` 在系统浏览器中打开目标），并将顶层页面导航限制在已加载的 `dsh web` 源上——页面自身的 `loadURL` 调用不受该同源检查约束，因为只有在此之后的页内导航（点击链接、脚本设置 `location.href`）才可能指向别处。任何其他源同样会在系统浏览器中打开，而不会替换外壳窗口的内容。
+该窗口加载的是一个实时、面向网络的 `dsh web` 页面，其中包含渲染出的 agent/模型输出，这些内容并非完全可信。`windowOptions()` 禁用了 Node 集成、隔离了 preload 上下文，并启用了 Chromium 的渲染器沙箱（见"测试"一节）。`main.ts` 还会拒绝所有 `window.open` 式弹窗，将顶层页面导航限制在已加载的 `dsh web` 源上——页面自身的 `loadURL` 调用不受该同源检查约束，因为只有在此之后的页内导航（点击链接、脚本设置 `location.href`）才可能指向别处——并把同一检查应用到 `will-redirect`，因为对同源导航作出响应的重定向不会再次触发 `will-navigate`。窗口所属的 session 还会拒绝所有权限请求（摄像头、麦克风、地理位置、通知），而 Electron 默认是放行这些请求的。
+
+任何被拒绝的目标都会在系统浏览器中打开，而不会替换外壳窗口的内容，但前提是它必须是 `http:` 或 `https:` URL。`shell.openExternal` 会把其他任何 scheme 交给操作系统上注册处理该 scheme 的程序，因此页面内容中的 `file:`、`smb:` 或自定义 scheme 链接会读取本地文件、挂载远程共享，或启动第三方应用；这类目标会被丢弃，并在 stderr 上留下一行记录。
 
 ## 测试
 
-`src/launch.ts` 以纯函数形式承载这个外壳所做的每一个决策（就绪行解析、启动器派生命令、等待并停止启动器子进程、同源导航检查、窗口与菜单配置），并配有单元测试——`pnpm vitest run apps/electron` 对它们的语句/分支/行/函数覆盖率均达到 100%。`main.ts` 只是把这些辅助函数接入 Electron 生命周期事件，自身不携带任何需要单独做单元测试的逻辑。
+`src/launch.ts` 以纯函数形式承载这个外壳所做的每一个决策（就绪行解析、启动器派生命令、等待并停止启动器子进程、同源与外部 URL 导航检查、窗口与菜单配置），并配有单元测试——`pnpm vitest run apps/electron` 对它们的语句/分支/行/函数覆盖率均达到 100%。这个数字是本地测量的，并非由关卡强制：CI 的覆盖率关卡覆盖的是 `packages/*/*/src`，而 `apps/` 不在其中。`main.ts` 只是把这些辅助函数接入 Electron 生命周期事件，自身不携带任何需要单独做单元测试的逻辑。
 
 真正打开一个窗口（即 `pnpm run demo:mac` 启动冒烟测试）需要真实的显示器和已下载的 Electron 二进制文件，因此它**不属于**任何自动化关卡——修改 `main.ts` 或窗口／菜单相关辅助函数后，请手动验证：确认启动器子进程出现在进程列表中、其端口能响应 HTTP 请求、存在一个 `Electron Helper (Renderer)` 进程，并且向 Electron 进程发送 `SIGTERM` 会在其五秒优雅关闭窗口内让整棵进程树（包括启动器子进程——普通 `child_process` 不会在父进程退出时向孤儿进程传播信号）一并退出。辅助函数的单元测试才是本包在 CI 中可验证的部分。
 

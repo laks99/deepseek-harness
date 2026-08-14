@@ -1,10 +1,10 @@
 /**
  * Pure, unit-tested decisions for the Electron shell: parsing the source
  * launcher's readiness line, resolving its spawn command, waiting for and
- * stopping the launcher child, same-origin navigation checks, and the
- * window and menu configuration. `main.ts` wires these to Electron's
- * lifecycle events; nothing in this module touches an Electron API or has a
- * side effect beyond the one-time {@link REPO_ROOT} computation.
+ * stopping the launcher child, the same-origin and external-URL navigation
+ * checks, and the window and menu configuration. `main.ts` wires these to
+ * Electron's lifecycle events; nothing in this module touches an Electron API
+ * or has a side effect beyond the one-time {@link REPO_ROOT} computation.
  * @module @deepseek-ai/dsh-app-electron/launch
  */
 import { join } from 'node:path'
@@ -163,6 +163,25 @@ export function createChildStopper(child: ChildProcessLike | undefined, graceMs:
 export function isSameOrigin(targetUrl: string, loadedUrl: string): boolean {
   try {
     return new URL(targetUrl).origin === new URL(loadedUrl).origin
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a URL taken from page content may be handed to the OS via
+ * `shell.openExternal`. Only `http:` and `https:` qualify: `openExternal`
+ * hands any other scheme to whatever the OS has registered for it, so a
+ * `file:`, `smb:`, or custom-scheme target turns a link in rendered
+ * agent/model output into a local file read, a remote share mount, or a
+ * third-party app launch. An unparseable URL is never safe.
+ * @param url - Navigation or window-open target from the loaded page.
+ * @returns Whether the URL is an `http(s)` URL safe to open in the OS browser.
+ */
+export function isSafeExternalUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'http:' || protocol === 'https:'
   } catch {
     return false
   }

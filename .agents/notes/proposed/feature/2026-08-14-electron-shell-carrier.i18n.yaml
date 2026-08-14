@@ -1,6 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-08-14-electron-shell-carrier.md
-2026-08-14-electron-shell-carrier.md: fab0d7c9561f6609b0f5dcaf0ab84cb2e855f41b
-2026-08-14-electron-shell-carrier.zh.md: 17ee771cfb8be3e9948727607a10f658af051179

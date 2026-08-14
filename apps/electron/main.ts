@@ -3,19 +3,20 @@
  * single instance, spawn the repository's own source launcher, open a
  * `BrowserWindow` at its printed URL, and manage the child process through
  * shutdown. Decision-shaped logic (URL parsing, spawn argument resolution,
- * waiting for/stopping the child, same-origin checks, window and menu
- * configuration) lives in `src/launch.ts` and is unit tested there; this
- * file only wires Electron's lifecycle events to those pure helpers, so it
+ * waiting for/stopping the child, same-origin and external-URL checks, window
+ * and menu configuration) lives in `src/launch.ts` and is unit tested there;
+ * this file only wires Electron's lifecycle events to those pure helpers, so it
  * carries no test coverage of its own — see `apps/electron/README.md`'s
  * testing note.
  * @module @deepseek-ai/dsh-app-electron/main
  */
 import { spawn } from 'node:child_process'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { app, BrowserWindow, dialog, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, type Event, Menu, shell } from 'electron'
 import {
   createChildStopper,
   dshSpawnArgs,
+  isSafeExternalUrl,
   isSameOrigin,
   menuTemplate,
   REPO_ROOT,
@@ -28,14 +29,16 @@ const READY_TIMEOUT_MS = 30_000
 /** Grace period for the launcher's documented graceful drain (SIGTERM) before escalating to SIGKILL. */
 const SHUTDOWN_GRACE_MS = 5_000
 /**
- * How long a fatal-error dialog stays on screen before the process force-exits.
- * `dialog.showErrorBox` has no dismissal callback, and an open native dialog can
- * defer `app.quit()` indefinitely on macOS; a bounded wait plus `app.exit()`
- * guarantees the process always terminates, with or without anyone there to
- * click through the dialog. The fatal reason is also always on stderr (see
- * {@link reportFatal}), which is what a headless caller actually observes.
+ * Upper bound on a whole fatal path — the error dialog's time on screen
+ * included — before the process force-exits. `dialog.showErrorBox` has no
+ * dismissal callback and an open native dialog can defer `app.quit()`
+ * indefinitely on macOS, so {@link reportFatal} arms this bound *before*
+ * showing the dialog: armed after it, the countdown would not begin until
+ * someone dismissed the dialog, which is the case it exists to cover. The
+ * fatal reason is also always on stderr, which is what a headless caller
+ * actually observes.
  */
-const FATAL_DIALOG_DISPLAY_MS = 3_000
+const FATAL_EXIT_DEADLINE_MS = 3_000
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -62,20 +65,40 @@ if (!app.requestSingleInstanceLock()) {
   }
 
   /**
+   * Hands a target the shell window refuses to load to the OS browser, and
+   * drops anything that is not an `http(s)` URL. These targets come from
+   * rendered agent/model output: `shell.openExternal` launches whatever the OS
+   * has registered for a scheme, so an unfiltered `file:`/`smb:`/custom-scheme
+   * link would reach the OS instead of being refused.
+   * @param url - Navigation or window-open target from the loaded page.
+   */
+  function openExternal(url: string): void {
+    if (!isSafeExternalUrl(url)) {
+      console.error(`dsh electron shell: refused to open ${url} — only http and https targets open externally`)
+      return
+    }
+    void shell.openExternal(url)
+  }
+
+  /**
    * Reports a fatal, unrecoverable failure on stderr — unconditionally, so a
    * headless caller sees the reason even when no dialog is ever dismissed —
    * and via a native dialog for interactive use, stops the launcher child if
    * one is still running, then force-exits. Uses `app.exit()`, never
    * `app.quit()`: an unresolved dialog must never leave the process hung.
+   *
+   * Order is load-bearing. The {@link FATAL_EXIT_DEADLINE_MS} deadline is armed
+   * and the child's drain is started before `dialog.showErrorBox`, which blocks
+   * until dismissed: doing either afterwards would leave the process unbounded
+   * and the launcher child running for as long as the dialog stood unattended.
    * @param title - Dialog title and stderr label.
    * @param message - Human-readable failure reason.
    */
   function reportFatal(title: string, message: string): void {
     console.error(`dsh electron shell: ${title}: ${message}`)
+    setTimeout(() => { app.exit(1) }, FATAL_EXIT_DEADLINE_MS)
+    void stopChild().finally(() => { app.exit(1) })
     dialog.showErrorBox(title, message)
-    void stopChild().finally(() => {
-      setTimeout(() => { app.exit(1) }, FATAL_DIALOG_DISPLAY_MS)
-    })
   }
 
   async function boot(): Promise<void> {
@@ -93,6 +116,9 @@ if (!app.requestSingleInstanceLock()) {
       return
     }
     console.log(`dsh electron shell: launcher ready at ${readyUrl}`)
+    // waitForReadyUrl removed its own stdout listener on settling, leaving the
+    // pipe unread; forward the rest the same way stderr is already forwarded.
+    proc.stdout.on('data', (chunk: Buffer) => { console.log(chunk.toString()) })
 
     proc.on('exit', (code) => {
       if (quitting) return
@@ -107,13 +133,26 @@ if (!app.requestSingleInstanceLock()) {
     // (open them in the OS browser instead) and keep top-level navigation on
     // the loaded dsh web origin, sending anything else to the OS browser too.
     window.webContents.setWindowOpenHandler((details) => {
-      void shell.openExternal(details.url)
+      openExternal(details.url)
       return { action: 'deny' }
     })
-    window.webContents.on('will-navigate', (event, url) => {
+    // will-redirect carries the same guard as will-navigate: a same-origin
+    // navigation that answers with a cross-origin redirect never fires
+    // will-navigate again, so guarding only the latter leaves the redirect
+    // target loading inside the shell window.
+    const guardNavigation = (event: Event, url: string): void => {
       if (isSameOrigin(url, readyUrl)) return
       event.preventDefault()
-      void shell.openExternal(url)
+      openExternal(url)
+    }
+    window.webContents.on('will-navigate', guardNavigation)
+    window.webContents.on('will-redirect', guardNavigation)
+    // The shell window needs no camera, microphone, geolocation, or
+    // notification access, so its session grants none: Electron's default is to
+    // approve every request the page makes.
+    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) => {
+      console.error(`dsh electron shell: denied a ${permission} permission request`)
+      callback(false)
     })
 
     if (pendingFocus) {
@@ -171,6 +210,10 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(boot).catch((error: unknown) => {
+    // Same guard as boot()'s own failure paths: a quit requested mid-boot
+    // SIGTERMs the launcher child, which rejects the pending loadURL, and a
+    // clean quit must not end in an error dialog and a non-zero exit.
+    if (quitting) return
     reportFatal('DeepSeek Harness crashed during startup', error instanceof Error ? error.message : String(error))
   })
 }

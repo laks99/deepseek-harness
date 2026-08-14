@@ -1,8 +1,17 @@
 /** Release family discovery, publish order, tag naming, and the bump judgements. */
 
-import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { releaseFamily, type ReleaseMember } from './families.ts'
 import { compareVersions, nextVendorVersion, reachesPayload } from './bump.ts'
+
+const roots: string[] = []
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
 
 /**
  * A release member standing in for a manifest on disk.
@@ -15,7 +24,46 @@ function member(directory: string, name: string, manifest: Record<string, unknow
   return { directory, name, version: '0.0.1', manifest }
 }
 
+/**
+ * Write a manifest into a throwaway checkout that family globs run against.
+ * @param root - the throwaway checkout root.
+ * @param directory - repository-relative package directory.
+ * @param manifest - the manifest to write.
+ */
+function writeManifest(root: string, directory: string, manifest: Record<string, unknown>): void {
+  const path = join(root, directory, 'package.json')
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${JSON.stringify(manifest, undefined, 2)}\n`)
+}
+
+/**
+ * Create a throwaway checkout root removed after the test.
+ * @returns The root path.
+ */
+function makeRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-release-families-'))
+  roots.push(root)
+  return root
+}
+
 describe('release families', () => {
+  it('leaves a private manifest out of the family its globs reach', () => {
+    // apps/* is globbed wholesale, so a private carrier package sits inside the
+    // pattern; npm refuses to publish one, and packing it would fail on the
+    // payload policy rather than on the reason it is not a release member.
+    const root = makeRoot()
+    const dsh = releaseFamily('dsh')
+    writeManifest(root, 'apps/cli', { name: '@deepseek-ai/dsh', version: '0.0.1' })
+    writeManifest(root, 'apps/electron', { name: '@deepseek-ai/dsh-app-electron', version: '0.0.1', private: true })
+
+    expect(dsh.members(root).map(entry => entry.name)).toEqual(['@deepseek-ai/dsh'])
+
+    // `private` is the whole difference: the glob already reaches the directory.
+    writeManifest(root, 'apps/electron', { name: '@deepseek-ai/dsh-app-electron', version: '0.0.1' })
+    expect(dsh.members(root).map(entry => entry.name))
+      .toEqual(['@deepseek-ai/dsh', '@deepseek-ai/dsh-app-electron'])
+  })
+
   it('names one tag for the whole dsh family and one per vendored package', () => {
     const dsh = releaseFamily('dsh')
     const vendor = releaseFamily('vendor')

@@ -6,6 +6,7 @@ import type { ChildProcessLike } from '../src/launch.ts'
 import {
   createChildStopper,
   dshSpawnArgs,
+  isSafeExternalUrl,
   isSameOrigin,
   menuTemplate,
   parseWebUrlLine,
@@ -238,6 +239,24 @@ describe('isSameOrigin', () => {
 
   it('is false when the loaded URL does not parse as a URL', () => {
     expect(isSameOrigin('http://127.0.0.1:4000/', 'not-a-url')).toBe(false)
+  })
+})
+
+describe('isSafeExternalUrl', () => {
+  it.each([
+    ['http://example.com/docs', true],
+    ['https://example.com/docs', true],
+    ['HTTPS://EXAMPLE.COM/', true],
+    // Handing any of these to the OS opens a local file, mounts a remote share,
+    // or launches whatever app claims the scheme — all from page content.
+    ['file:///etc/passwd', false],
+    ['smb://attacker.example/share', false],
+    ['x-deepseek-evil://run?cmd=rm', false],
+    ['javascript:alert(1)', false],
+    ['not a url at all', false],
+    ['', false],
+  ])('%s -> %s', (url, expected) => {
+    expect(isSafeExternalUrl(url)).toBe(expected)
   })
 })
 
