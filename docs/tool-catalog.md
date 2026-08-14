@@ -36,6 +36,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
+| `@deepseek-ai/dsh-tool-memory` | `memory` | `ctx.tools`, `ctx.systemPrompt`, `ctx.memoryStore`, `owning Agent session for write` | `tool/call`, `memory/written`, `tool/result` | - | Neither the tool nor its `tool:memory` prompt section is registered without `ctx.memoryStore`. `MEMORY.md` is the index a deployment loads on every request; every other file is read on demand. A write replaces one file in full and appends `memory/written`; read and list log nothing. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
@@ -1678,6 +1679,46 @@ Read a background job. Stream jobs return only output since the previous read; f
 Source: [`packages/jobs/tool-jobs/src/index.ts`](../packages/jobs/tool-jobs/src/index.ts)
 
 The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`.
+
+<a id="deepseek-aidsh-tool-memory"></a>
+
+## `@deepseek-ai/dsh-tool-memory`
+
+### `memory`
+
+Read and write durable notes for this workspace that survive between sessions. MEMORY.md is the index and is always loaded, so keep it short: one line per topic file naming what it holds. Everything else is a topic file you load on demand with `read` when the work touches it. `write` replaces a file in full (there are no partial edits — send the complete text every call), `read` returns one file, and `list` names every stored file with its size. File names are ^[A-Za-z0-9_-]+\.md$: letters, digits, `_`, and `-`, ending in `.md`. Memory is per workspace and is not shared with other projects.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "command": {
+      "type": "string",
+      "description": "read (return one file) | write (replace one file in full) | list (name every stored file).",
+      "enum": [
+        "read",
+        "write",
+        "list"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "description": "The memory file, for example MEMORY.md. Required for read and write; rejected for list."
+    },
+    "text": {
+      "type": "string",
+      "description": "The COMPLETE next content of the file. Required for write; rejected otherwise."
+    }
+  },
+  "required": [
+    "command"
+  ]
+}
+```
+
+Source: [`packages/memory/tool-memory/src/index.ts`](../packages/memory/tool-memory/src/index.ts)
+
+Neither the tool nor its `tool:memory` prompt section is registered without `ctx.memoryStore`. `MEMORY.md` is the index a deployment loads on every request; every other file is read on demand. A write replaces one file in full and appends `memory/written`; read and list log nothing.
 
 <a id="deepseek-aidsh-tool-todo"></a>
 

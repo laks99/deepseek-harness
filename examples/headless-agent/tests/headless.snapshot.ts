@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { delimiter, dirname, join } from 'node:path'
@@ -31,6 +32,8 @@ const ptyStreamExpected = join(ptyScenarioDir, 'stream-json.expected.jsonl')
 const ptyConfigPath = fileURLToPath(new URL('../pty.cordis.snapshot.yml', import.meta.url))
 const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
+const memoryScenarioDir = join(snapshotsDir, 'memory-tool')
+const memoryConfigPath = fileURLToPath(new URL('../memory.cordis.snapshot.yml', import.meta.url))
 const retryScenarioDir = join(snapshotsDir, 'provider-retry')
 const retryConfigPath = fileURLToPath(new URL('../retry.cordis.snapshot.yml', import.meta.url))
 const compactionScenarioDir = join(snapshotsDir, 'compaction-recovery')
@@ -697,6 +700,65 @@ describe('headless stream-json snapshots', () => {
 
     expect(result.stderr).toBe('')
     const normalized = normalizeGoalStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('stores one memory note and records the write without echoing it back', async () => {
+    const prompt = await scenarioPrompt(memoryScenarioDir, 'memory-tool')
+    const streamExpected = join(memoryScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'memory tool headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-memory-tool-',
+      binScript,
+      libBinScript: binScript,
+      configPath: memoryConfigPath,
+      binArgs: [memoryConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(memoryScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(memoryScenarioDir, 'replay.override.json'),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: (cwd) => { runCwd = cwd },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        // One durable record per successful write, marked ignorable because
+        // losing it cannot change how the rest of the log reconstructs.
+        const notes = '# Project memory\n\n- Tests run with `pnpm run test:coverage`.\n'
+        const written = records.filter(record => record.type === 'memory/written')
+        expect(written).toHaveLength(1)
+        expect(written[0]?.data).toEqual({
+          name: 'MEMORY.md',
+          bytes: Buffer.byteLength(notes, 'utf8'),
+          digest: createHash('sha256').update(notes, 'utf8').digest('hex'),
+        })
+        expect(written[0]?.ignorable).toBe(true)
+
+        // The note is in the store, not in the transcript: the model reads one
+        // line back, and the content waits under the workspace's digest.
+        const workspaceDigest = createHash('sha256').update(await realpath(cwd), 'utf8').digest('hex')
+        expect(await readFile(join(cwd, '.dsh', 'memory', workspaceDigest, 'MEMORY.md'), 'utf8')).toBe(notes)
+
+        const saved = records.find((record) => {
+          if (record.type !== 'tool/result') return false
+          const message = (record.data as JsonObject | undefined)?.message as JsonObject | undefined
+          return (message?.source as JsonObject | undefined)?.callId === 'call_memory_write'
+        })
+        const savedMessage = (saved?.data as JsonObject | undefined)?.message as JsonObject | undefined
+        const savedContent = savedMessage?.content as JsonObject[] | undefined
+        expect(savedContent?.[0]?.isError).toBe(false)
+        const savedBlocks = savedContent?.[0]?.content as JsonObject[] | undefined
+        expect(savedBlocks?.[0]?.text).toBe('Memory MEMORY.md saved (61 bytes).')
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(streamExpected, normalized)
     expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)

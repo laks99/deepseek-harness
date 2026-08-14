@@ -460,6 +460,11 @@
     },
     {
       "doc": "docs/subsystems/session.md",
+      "symbol": "LogIntent",
+      "source": "packages/core/session/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/session.md",
       "symbol": "SessionSurface",
       "source": "packages/core/session/src/surface.ts"
     },
@@ -889,6 +894,31 @@
       "doc": "docs/subsystems/attachment.md",
       "symbol": "StoredImageAttachment",
       "source": "packages/attachment/attachment/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/memory-store.md",
+      "symbol": "MemoryEntry",
+      "source": "packages/memory/memory/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/memory-store.md",
+      "symbol": "MemoryRoot",
+      "source": "packages/memory/memory/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/memory-store.md",
+      "symbol": "MemoryWrittenEventData",
+      "source": "packages/memory/memory/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/memory-store.md",
+      "symbol": "MemoryErrorCode",
+      "source": "packages/memory/memory/src/error.ts"
+    },
+    {
+      "doc": "docs/subsystems/memory-store.md",
+      "symbol": "Config",
+      "source": "packages/memory/memory-local/src/index.ts"
     },
     {
       "doc": "docs/subsystems/shell.md",

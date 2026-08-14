@@ -24,6 +24,21 @@
     - id: code-runtime
       name: '@deepseek-ai/dsh-code-runtime-worker-thread'
 
+    # Durable per-workspace notes: the local backend
+    # (packages/memory/memory-local, owner-private files below DSH_HOME) under
+    # the model-facing tool (packages/memory/tool-memory). Both rows are opt-in
+    # for now, because writing memory changes what a LATER session's model
+    # sees and nothing yet loads the index into a request — the injection
+    # plugin that closes that loop is the next change, and it is what makes
+    # enabling these rows by default a decision worth making.
+    - id: memory-local
+      name: '@deepseek-ai/dsh-memory-local'
+      disabled: true
+
+    - id: tool-memory
+      name: '@deepseek-ai/dsh-tool-memory'
+      disabled: true
+
     - id: headless-startup
       name: '@deepseek-ai/dsh-headless/startup'
 

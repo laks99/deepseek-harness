@@ -20,6 +20,24 @@ describe('Session', () => {
     expect(surface).toBe(session.surface)
   })
 
+  it('marks a log event ignorable only when its producer asks, and never a surface event', () => {
+    const session = Session.create(SessionId('log-intent'))
+
+    const plain = session.append('turn/start', { turn: 1 })
+    const marked = session.append('turn/end', { turn: 1, reason: { kind: 'completed' } }, { ignorable: true })
+
+    // Absent means required-on-read: a forgotten marker over-refuses rather
+    // than silently dropping an event a reader cannot interpret.
+    expect('ignorable' in plain).toBe(false)
+    expect(marked.ignorable).toBe(true)
+    // A surface event takes a SurfaceIntent instead, so the marker is not offered there.
+    const message = createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } })
+    expect(() => session.append('user/message', message, {
+      // @ts-expect-error surface events carry surface metadata, never a log intent
+      ignorable: true,
+    })).toThrow()
+  })
+
   it('derives message history from the event log', () => {
     const session = Session.create(SessionId('s1'))
     session.append('turn/start', { turn: 1 })
