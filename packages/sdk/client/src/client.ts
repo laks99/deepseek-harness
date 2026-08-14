@@ -18,6 +18,8 @@ import {
   JsonRpcResponseError,
   type InitializeParams,
   type InitializeResult,
+  type SessionCancelParams,
+  type SessionCancelStatus,
   type SessionPromptParams,
 } from '@deepseek-ai/dsh-sdk-protocol'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -177,9 +179,10 @@ class NotificationSubscriptionImpl implements NotificationSubscription {
  *
  * The subprocess starts lazily on {@link start} and is owned by this instance
  * until {@link close}, which requests protocol `shutdown` and then walks the
- * shared EOF → SIGTERM → SIGKILL dispose ladder to quiescence. There is no
- * wire-level cancel: a timed-out request stays running server-side until the
- * runtime is closed.
+ * shared EOF → SIGTERM → SIGKILL dispose ladder to quiescence. Abandoning a
+ * request never cancels the work behind it: {@link cancel} stops one session's
+ * agent activity, while a timed-out request stays pending server-side until
+ * the runtime answers it or is closed.
  */
 export class HarnessClient {
   private child: ChildProcess | undefined
@@ -287,6 +290,25 @@ export class HarnessClient {
       throw new SdkProtocolError(`session/prompt returned no message id: ${JSON.stringify(result)}`)
     }
     return result.messageId
+  }
+
+  /**
+   * Ask the runtime to cancel one session's activity. Idempotent, and never
+   * an error for a session the runtime holds no agent for.
+   * @param sessionId - the session to cancel.
+   * @returns what the runtime found when it acted: `cancelled` (an activity
+   * was in flight), `idle` (none was), or `unknown-session`. Issuance only —
+   * a `cancelled` session reaches quiescence through a later `session.status`
+   * notification. A runtime that predates the method rejects with
+   * {@link JsonRpcResponseError}.
+   */
+  async cancel(sessionId: string): Promise<SessionCancelStatus> {
+    const params: SessionCancelParams = { sessionId }
+    const result = await this.request('session/cancel', { ...params })
+    if (!isRecord(result) || !isCancelStatus(result.status)) {
+      throw new SdkProtocolError(`session/cancel returned no cancellation status: ${JSON.stringify(result)}`)
+    }
+    return result.status
   }
 
   /**
@@ -464,6 +486,11 @@ export class HarnessClient {
  */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Whether a wire value is one of the protocol's cancellation statuses. */
+function isCancelStatus(value: unknown): value is SessionCancelStatus {
+  return value === 'cancelled' || value === 'idle' || value === 'unknown-session'
 }
 
 /** The message of a thrown value (the transport only throws `Error`s; `String` covers the rest). */

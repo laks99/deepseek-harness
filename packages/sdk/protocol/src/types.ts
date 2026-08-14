@@ -1,5 +1,5 @@
 /**
- * Named wire types for the DeepSeek Harness SDK runtime protocol: the three
+ * Named wire types for the DeepSeek Harness SDK runtime protocol: the four
  * request/result pairs and the four server-to-client notification payloads
  * exchanged over the newline-delimited JSON-RPC stdio transport. The server
  * plugin (`@deepseek-ai/dsh-sdk-jsonrpc-server`) and SDK clients share these shapes;
@@ -42,6 +42,29 @@ export interface SessionPromptParams {
 export interface SessionPromptResult {
   /** Identity of the queued user message. */
   messageId: string
+}
+
+/** One cancellation request against one SDK session. */
+export interface SessionCancelParams {
+  /** The SDK-side session id; an id the runtime holds no live agent for is not an error. */
+  sessionId: string
+}
+
+/**
+ * What the runtime found when it acted on a cancellation request.
+ * `cancelled` — the session's agent was running, and cancellation was issued
+ * against that activity. `idle` — no activity was in flight when the runtime
+ * acted; cancellation was still issued, and work queued but never started
+ * remains queued. `unknown-session` — the runtime holds no live agent for
+ * this id. The status reports issuance, never convergence: a `cancelled`
+ * session reaches `idle` through a later `session.status` notification.
+ */
+export type SessionCancelStatus = 'cancelled' | 'idle' | 'unknown-session'
+
+/** Cancellation issuance receipt for one session. */
+export interface SessionCancelResult {
+  /** What the runtime found when it acted. */
+  status: SessionCancelStatus
 }
 
 /** Deployment-mapped SDK outcome: `ok` for an accepted result, `error` otherwise. */
@@ -101,5 +124,6 @@ export interface HarnessSdkNotificationMap {
 export interface HarnessSdkRequestMap {
   'initialize': { params: InitializeParams; result: InitializeResult }
   'session/prompt': { params: SessionPromptParams; result: SessionPromptResult }
+  'session/cancel': { params: SessionCancelParams; result: SessionCancelResult }
   'shutdown': { params: undefined; result: Record<string, never> }
 }

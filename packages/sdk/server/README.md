@@ -24,6 +24,8 @@ The plugin answers `shutdown`, flushes the response, disposes the root context s
 
 `initialize.serverInfo.name` is the wire-stable `deepseek-harness-sdk-runtime`. An optional positive `initialize.maxTokens` becomes the request output cap of each SDK-created agent and its in-process descendants; invalid values reject initialization, while omission sends no SDK cap and allows the selected adapter or provider route default to apply. `session/prompt` queues one identified user message and immediately returns `{ messageId }`. The server streams every durable fact as `session.event` and every whole-agent lifecycle transition as `session.status`; it does not assign an assistant message or `turn/end` to that prompt. Independent requests may enqueue more work on the same session. Persistence roots and persona come from `cordis.yml`.
 
+`session/cancel` maps to `Agent.cancel({ kind: 'user' }, { keepInbox: true })` on the session's agent and never creates one. It replies as soon as cancellation is issued, never awaiting convergence: `cancelled` when the agent's status was `running` at that instant, `idle` when it was not, and `unknown-session` when the server holds no live agent for the id — including one whose first `session/prompt` has not been answered yet, and one whose agent left the registry through an agent-loop-only reload, which `session/prompt` reports as an error instead because it has nowhere to deliver its message. The status is read immediately before issuing, in the same synchronous step, because cancelling a quiescent agent is a no-op whose return value cannot distinguish the two. `keepInbox` means the in-flight turn is aborted while queued work that never started stays queued for a later turn; the logged `turn/end` carries `{ kind: 'aborted', reason: { kind: 'user' } }`, and the agent's convergence to quiescence arrives as a `session.status` `idle` notification. The contract is that the handler does not wait for that convergence, not that the reply frame precedes the notification — the observed ordering follows from the unwinding being asynchronous, and clients read the notification rather than infer it.
+
 ## Model Experience
 
 ### SDK user message
@@ -42,7 +44,8 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 ## Known Limitations and Deferred Work
 
-- **The wire has no per-session close or prompt-cancel method** — SDK-created agents remain live until process shutdown.
+- **The wire has no per-session close method** — cancellation stops a session's activity, but SDK-created agents remain live until process shutdown.
+- **Cancellation is whole-agent, not per-prompt** — `session/cancel` aborts whatever that session is doing; it cannot target one queued `MessageId`, and it cannot report which turn it ended.
 - **There is no per-prompt result** — `MessageId` identifies inbox admission only; clients that own an automation interval must define and observe that interval themselves.
 - **stdout purity is deployment-enforced** — a surrounding config can still load a stdout logger and corrupt the JSON-RPC channel; this plugin does not inspect or veto sibling loggers.
 - **Automatic adapter mounting is DeepSeek-specific** — `initialize` can reuse any pre-registered model adapter, but its only fallback mounts `dsh-llm-deepseek`.

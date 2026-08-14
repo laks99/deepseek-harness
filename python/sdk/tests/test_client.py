@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from deepseek_harness import DeepSeekHarness, HarnessClient, HarnessConfig, Notification, SdkProtocolError
+from deepseek_harness import (
+    DeepSeekHarness,
+    HarnessClient,
+    HarnessConfig,
+    JsonRpcError,
+    Notification,
+    SdkProtocolError,
+)
 
 
 def test_high_level_sdk_runs_turn_and_collects_final_response(tmp_path: Path) -> None:
@@ -653,6 +660,76 @@ for line in sys.stdin:
         client.initialize(provider="deepseek-official", cwd="/workspace", model="dsagent")
         with pytest.raises(ValueError):
             client.session_prompt("main", [{"type": "text", "text": "fix it"}])
+
+
+def _write_cancel_runtime(tmp_path: Path) -> Path:
+    """Write a runtime that answers ``session/cancel`` from the CANCEL_STATUS variable.
+
+    An unset variable models a runtime that predates the method: its dispatcher
+    answers the JSON-RPC error it produces for any name it does not know.
+    """
+    script = tmp_path / "fake_cancel_runtime.py"
+    script.write_text(
+        """
+import json
+import os
+import sys
+
+status = os.environ.get("CANCEL_STATUS")
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"serverInfo": {"name": "fake-dsh"}}}), flush=True)
+    elif method == "session/cancel":
+        if status is None:
+            print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": "unknown DeepSeek Harness SDK runtime method: session/cancel"}}), flush=True)
+        else:
+            print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"status": status}}), flush=True)
+    elif method == "shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {}}), flush=True)
+        break
+""".strip()
+    )
+    return script
+
+
+def _cancel_client(script: Path, status: str | None) -> HarnessClient:
+    return HarnessClient(
+        HarnessConfig(
+            launch_args_override=(sys.executable, str(script)),
+            env={} if status is None else {"CANCEL_STATUS": status},
+        )
+    )
+
+
+@pytest.mark.parametrize("status", ["cancelled", "idle", "unknown-session"])
+def test_client_cancel_returns_the_wire_status(tmp_path: Path, status: str) -> None:
+    script = _write_cancel_runtime(tmp_path)
+
+    with _cancel_client(script, status) as client:
+        client.initialize(provider="deepseek-official", cwd="/workspace", model="dsagent")
+        assert client.cancel("main") == status
+
+
+def test_client_cancel_rejects_a_status_outside_the_protocol(tmp_path: Path) -> None:
+    script = _write_cancel_runtime(tmp_path)
+
+    with _cancel_client(script, "stopped") as client:
+        client.initialize(provider="deepseek-official", cwd="/workspace", model="dsagent")
+        with pytest.raises(ValueError):
+            client.cancel("main")
+
+
+def test_client_cancel_surfaces_a_runtime_without_session_cancel(tmp_path: Path) -> None:
+    script = _write_cancel_runtime(tmp_path)
+
+    with _cancel_client(script, None) as client:
+        client.initialize(provider="deepseek-official", cwd="/workspace", model="dsagent")
+        with pytest.raises(JsonRpcError) as raised:
+            client.cancel("main")
+    assert raised.value.code == -32603
 
 
 def test_client_routes_bridge_requests_and_sends_responses(tmp_path: Path) -> None:

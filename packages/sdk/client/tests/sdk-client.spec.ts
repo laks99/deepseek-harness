@@ -229,6 +229,42 @@ describe('DeepSeekHarness', () => {
     await expect(harness.run('bad')).rejects.toThrow(SdkProtocolError)
   })
 
+  it('cancels the run when its signal fires and still resolves the observed interval', async () => {
+    const harness = harnessWith({ FAKE_IDLE_ON_CANCEL: '1', FAKE_TEXT: 'streamed before the cancel' })
+    const abandon = new AbortController()
+    const result = await harness.run('long task', {
+      signal: abandon.signal,
+      onNotification: (notification) => {
+        if (notification.method === 'session.status' && notification.params.status === 'running') abandon.abort()
+      },
+    })
+
+    expect(result.events.map(event => event.type))
+      .toEqual(['agent/inbox/spliced', 'turn/start', 'assistant/chunk', 'turn/end'])
+    expect(result.events.at(-1)).toMatchObject({ data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+    // The streamed text was never committed as an assistant message, so it
+    // survives only in `events`; the abandoned interval has no final response.
+    expect(result.events[2]).toMatchObject({ data: { chunk: { text: 'streamed before the cancel' } } })
+    expect(result.finalResponse).toBe('')
+  })
+
+  it('cancels immediately when the run starts on an already-aborted signal', async () => {
+    const harness = harnessWith({ FAKE_IDLE_ON_CANCEL: '1' })
+    const result = await harness.run('never mind', { signal: AbortSignal.abort() })
+
+    expect(result.events.map(event => event.type))
+      .toEqual(['agent/inbox/spliced', 'turn/start', 'assistant/chunk', 'turn/end'])
+  })
+
+  it('resolves the run even when the runtime refuses the cancellation', async () => {
+    const harness = harnessWith({ FAKE_IDLE_ON_CANCEL: '1', FAKE_NO_CANCEL: '1' })
+    const result = await harness.run('refused', { signal: AbortSignal.abort() })
+
+    // The refusal is not separately reportable; the interval still closes.
+    expect(result.events.map(event => event.type))
+      .toEqual(['agent/inbox/spliced', 'turn/start', 'assistant/chunk', 'turn/end'])
+  })
+
   it('supports await using disposal', async () => {
     let captured: DeepSeekHarness
     {
@@ -347,6 +383,39 @@ describe('HarnessClient', () => {
     ))
     await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
     // Resolves (does not hang or reject): the SIGKILL rung reaped the child.
+    await client.close()
+  })
+
+  it('returns the cancellation status the runtime answers', async () => {
+    const client = new HarnessClient(fakeLaunch({ FAKE_CANCEL_STATUS: 'unknown-session' }))
+    cleanups.push(() => client.close())
+    await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
+
+    expect(await client.cancel('never-prompted')).toBe('unknown-session')
+    await client.close()
+  })
+
+  it('rejects a cancellation status outside the protocol', async () => {
+    const client = new HarnessClient(fakeLaunch({ FAKE_CANCEL_STATUS: 'stopped' }))
+    cleanups.push(() => client.close())
+    await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
+
+    await expect(client.cancel('s')).rejects.toThrow(SdkProtocolError)
+    await client.close()
+  })
+
+  it('surfaces a runtime without session/cancel as its wire error', async () => {
+    const client = new HarnessClient(fakeLaunch({ FAKE_NO_CANCEL: '1' }))
+    cleanups.push(() => client.close())
+    await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
+
+    // A runtime that predates the method answers through its own dispatcher,
+    // so the error is the typed wire error, not a client-side failure.
+    await expect(client.cancel('s')).rejects.toMatchObject({
+      name: 'JsonRpcResponseError',
+      code: -32603,
+    })
+    await expect(client.cancel('s')).rejects.toThrow(JsonRpcResponseError)
     await client.close()
   })
 
