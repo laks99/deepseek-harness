@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_memory_write", "name": "memory", "argumentsDelta": "{\"command\":\"write\",\"name\":\"MEMORY.md\",\"text\":\"# Project memory\\n\\n- Tests run with `pnpm run test:coverage`.\\n\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_memory_write", "name": "memory", "arguments": "{\"command\":\"write\",\"name\":\"MEMORY.md\",\"text\":\"# Project memory\\n\\n- Tests run with `pnpm run test:coverage`.\\n\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 24, "outputTokens": 11 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "Saved to memory: this project runs its tests with pnpm run test:coverage." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "Saved to memory: this project runs its tests with pnpm run test:coverage." } },
+      { "type": "usage", "usage": { "inputTokens": 36, "outputTokens": 15 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

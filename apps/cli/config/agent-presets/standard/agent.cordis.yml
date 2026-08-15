@@ -242,6 +242,21 @@
   config:
     allowParallelInProgress: true
 
+# The model-facing tool and the loader that puts MEMORY.md into this agent's
+# first request. The memory STORE stays in the host composition: memory belongs
+# to a workspace and outlives every session in it. What a preset chooses is
+# whether its agent may read and write those notes, and whether it starts each
+# session already holding the index. Both are opt-in alongside the store row
+# they need, because carrying notes forward changes what a LATER session's
+# model reads.
+- id: tool-memory
+  name: '@deepseek-ai/dsh-tool-memory'
+  disabled: true
+
+- id: memory-context
+  name: '@deepseek-ai/dsh-memory-context'
+  disabled: true
+
 # The `web` service and its search provider stay in the host composition; only
 # the model-facing tool is per-session.
 - id: tool-web

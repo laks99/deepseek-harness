@@ -94,6 +94,17 @@
     - id: plugin-inventory
       name: '@deepseek-ai/dsh-host-plugin-inventory'
 
+    # Durable per-workspace notes (packages/memory/memory-local, owner-private
+    # files below DSH_HOME). Host-plane: memory belongs to a workspace and
+    # outlives every session in it, so a per-session realm would give each
+    # session its own store. The model-facing `memory` tool and the MEMORY.md
+    # loader are preset rows (agent-presets/*/agent.cordis.yml), like every
+    # other per-session row below. Opt-in, because carrying notes forward
+    # changes what a LATER session's model reads.
+    - id: memory-local
+      name: '@deepseek-ai/dsh-memory-local'
+      disabled: true
+
     # The API gateway: the transport-agnostic dispatch face every client shape
     # shares. The base layer's agent-default-model service owns the default model.
     - id: api-gateway

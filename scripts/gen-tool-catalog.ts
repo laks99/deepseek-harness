@@ -25,6 +25,8 @@ import { PwshLocalExecutor } from '@deepseek-ai/dsh-pwsh-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { MemoryStore } from '@deepseek-ai/dsh-memory'
+import type { MemoryRoot } from '@deepseek-ai/dsh-memory'
 import type { ImageAttachmentLimits, ImageAttachmentRef, SaveImageAttachment, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import PlanModeController from '@deepseek-ai/dsh-plan-mode'
@@ -57,6 +59,7 @@ import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
+import * as ToolMemory from '@deepseek-ai/dsh-tool-memory'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
@@ -85,6 +88,13 @@ class CatalogAttachmentStore extends AttachmentStore {
 
   override readImage(_ref: ImageAttachmentRef): Promise<StoredImageAttachment> {
     return Promise.reject(new Error('gen-tool-catalog: attachment reads are unreachable during schema harvest'))
+  }
+}
+
+/** Memory seam marker that makes the store-conditional `memory` schema harvestable. */
+class CatalogMemoryStore extends MemoryStore {
+  override root(_cwd: string): MemoryRoot {
+    throw new Error('gen-tool-catalog: memory storage is unreachable during schema harvest')
   }
 }
 
@@ -505,6 +515,21 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers\' `ctx.jobs.start()`.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-memory',
+    dir: 'tool-memory',
+    source: 'packages/memory/tool-memory/src/index.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.memoryStore', 'owning Agent session for write'],
+    writes: ['tool/call', 'memory/written', 'tool/result'],
+    async mount(ctx) {
+      // The catalog seam marker opts into the store-conditional `memory`
+      // schema without memory I/O; the schema is backend-independent.
+      await ctx.plugin(CatalogMemoryStore)
+      await ctx.plugin(ToolMemory)
+    },
+    note:
+      'Neither the tool nor its `tool:memory` prompt section is registered without `ctx.memoryStore`. `MEMORY.md` is the index a deployment loads on every request; every other file is read on demand. A write replaces one file in full and appends `memory/written`; read and list log nothing.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-todo',
