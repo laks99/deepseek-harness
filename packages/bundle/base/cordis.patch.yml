@@ -434,6 +434,14 @@
         fetch: false
         searchTimeoutMs: 60000
 
+    # The gh-backed pull-request tools ship disabled: two of the four publish to
+    # GitHub, so the outward-facing surface is opt-in per deployment rather than
+    # on by default, and the tools need a `gh` that the user has authenticated.
+    # A deployment enables the row (`disabled: false`) in its own patch layer.
+    - id: tool-github
+      name: '@deepseek-ai/dsh-tool-github'
+      disabled: true
+
     # ── rows every mode mounts, whose values each overlay may state ──────────────
 
     # The tool registry. Presentation mode is a deployment choice; omitting it here

@@ -41,6 +41,7 @@
 | `@deepseek-ai/dsh-tool-artifact` | `artifact` | `ctx.tools`、`ctx.artifactStore`、`owning Agent session`、`ctx.webServer at call time for the served URL` | `tool/call`、`artifact/saved`、`tool/result` | - | 没有 `ctx.artifactStore` 时不会注册该工具。成功时返回一行，指明所发布的版本——挂载了 web 服务器时是 URL，没有挂载时是标识符——绝不返回文档本身。当调用省略名称与媒体类型时，`update` 会沿用已存版本中的这两项。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
+| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`、`gh_pr_create`、`gh_pr_diff`、`gh_pr_view` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | 这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
@@ -1882,6 +1883,137 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 ```
 
 来源：[`packages/workflow/tool-workflow/src/index.ts`](../packages/workflow/tool-workflow/src/index.ts)
+
+<a id="deepseek-aidsh-tool-github"></a>
+
+## `@deepseek-ai/dsh-tool-github`
+
+### `gh_pr_comment`
+
+通过 gh CLI 在 GitHub pull request 上发表评论。这会发布到 GITHUB，且评论对所有能看到该仓库的人可见：只有用户在本次对话中要求你评论时才调用。评论会发到会话正在工作的那个仓库的 pull request。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch to comment on."
+    },
+    "body": {
+      "type": "string",
+      "description": "Comment body in markdown."
+    }
+  },
+  "required": [
+    "pr",
+    "body"
+  ]
+}
+```
+
+来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_create`
+
+通过 gh CLI 在 GitHub 上创建新的 pull request。这会发布到 GITHUB：只有用户在本次对话中要求创建 pull request 时才调用。`title` 与 `body` 由你根据分支的提交与 diff 自行撰写——先阅读它们——并在仓库有 pull request 模板或 Test Plan 约定时遵循它们。pull request 从会话正在工作的那个仓库的当前分支创建。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Pull-request title."
+    },
+    "body": {
+      "type": "string",
+      "description": "Pull-request description in markdown, written by you from the branch's changes."
+    },
+    "base": {
+      "type": "string",
+      "description": "Branch to merge into. Omit to use the repository default branch."
+    },
+    "draft": {
+      "type": "boolean",
+      "description": "Open the pull request as a draft."
+    }
+  },
+  "required": [
+    "title",
+    "body"
+  ]
+}
+```
+
+来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_diff`
+
+通过 gh CLI 读取一个 GitHub pull request 的统一 diff。省略 `pr` 则针对当前分支的 pull request。diff 有上限，返回其开头部分；被截断时会附带一条指明上限的提示——需要其余内容时直接读取变更文件。本工具只读，不会改动 GitHub 上的任何内容。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
+    },
+    "repo": {
+      "type": "string",
+      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
+    }
+  }
+}
+```
+
+来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+### `gh_pr_view`
+
+通过 gh CLI 读取一个 GitHub pull request：编号、标题、状态、URL、作者、base 与 head 分支，以及描述正文。省略 `pr` 则读取当前分支的 pull request。请用它替代 bash 的 `gh`/`curl` 调用，以便结果被解析并设界。本工具只读，不会改动 GitHub 上的任何内容。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "pr": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
+    },
+    "repo": {
+      "type": "string",
+      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
+    }
+  }
+}
+```
+
+来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
+
+这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。
 
 <a id="deepseek-aidsh-tool-web"></a>
 
