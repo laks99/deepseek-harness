@@ -27,7 +27,9 @@
 
 续行启用状态绝不持久化。新缓存与每次触发 `agent/session-start` 时都会停用续行，即使回放找到了持久 phase 为 active 的目标。续行驱动器在卸载前或持久性不确定后也会调用 `disarm()`。因此，会话恢复、fork 与驱动器替换会保留目标、phase、revision 和已准入 Round 数量，却不会启动工作；之后必须通过显式 resume 变更重新启用续行。
 
-`autoResume` 是人类对那次后续 resume 的长期授权，而不是第二个续行启用标志。本服务绝不会依据它行动：它只保存这个持久布尔值，把它挡在所有非 edit 转换之外，并且仍然在每次 session-start 时停用续行。由续行消费方判断这项授权是否足以重新启用续行，并把该决定记录为形态与人类操作相同的 `resume` 变更（[`dsh-goal-round-driver`](../goal-round-driver/README.md) 把它限制在已恢复且非 fork 的谱系内）。
+`autoResume` 是人类对那次后续 resume 的长期授权，而不是第二个续行启用标志。本服务绝不会依据它行动：它只保存这个持久布尔值，把它挡在所有非 edit 转换之外，并且仍然在每次 session-start 时停用续行。由续行消费方判断这项授权是否足以重新启用续行，并把该决定记录为形态与人类操作相同的 `resume` 变更（[`dsh-goal-round-driver`](../goal-round-driver/README.md) 把它限制在非 fork 谱系的 interactive resume 内）。
+
+正是为了这个字段，Remote face 比进程内接口更窄。`remoteExportCreate` 与 `remoteExportEdit` 接受不含 `autoResume` 的 `RemoteCreateGoalRequest` / `RemoteEditGoalRequest`，因此生成的 wire 编解码器会丢弃夹带的值，而不会把长期授权授予没有宿主背书人类轮次的调用方。进程内调用方在 TypeScript 下仍使用完整请求类型。
 
 单独发布的 `./invariant` 配套模块会为每个已挂接会话维护独立折叠。它会在候选事件进入持久日志前拒绝格式错误的 goal 变更、不连续 revision、非法生命周期转换、时间戳回退，以及不连续的已准入 Round。
 
@@ -57,5 +59,5 @@ Goal 变更事件本身不增加模型 token。工具结果和续行调度提示
 - **只有 Round 数量预算**：`maxGoalRounds` 不计量 token、货币、挂钟时间或提供方配额。
 - **没有独立评估器**：记录完成或阻塞的调用方拥有最终决定权；由评估器支持的认证暂缓到独立策略层。
 - **只有一个当前目标**：系统有意不支持并行目标或独立目标数据库；替换或清除后，历史仍可在会话日志中读取。
-- **远程接口无法设置 autoResume**：Typert 的 `goal.create` 与 `goal.edit` 远程负载只携带目标与 Round 上限，因此 Web 客户端目前无法设置 `autoResume`；投影已经携带该字段供展示使用。
+- **远程接口无法设置 autoResume**：Remote face 的 `create` 与 `edit` 负载只携带目标与 Round 上限，因此生成的 Typert 编解码器与旧版 `/api` schema 都无法设置 `autoResume`；投影携带该字段供展示使用。这是执行手段而非缺口：wire 调用方没有可用于授予长期授权的宿主背书人类轮次。
 - **信任进程内生产方**：能直接访问 `Session` 的插件可以追加伪造的 `goal/change` 数据。严格回放会检测格式错误或不一致的记录，并使 goal 访问从该记录起失败，直到日志修复；这是完整性检测，不是插件隔离。

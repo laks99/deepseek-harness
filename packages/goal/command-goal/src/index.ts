@@ -45,7 +45,7 @@ function parseGoalCommand(rawInput: string): GoalCommand {
   if (control === 'auto-resume off') return { kind: 'auto-resume', enabled: false }
   // Anything else starting with the reserved word is a mistyped setting, not
   // a new objective that happens to begin with it.
-  if (control === 'auto-resume' || /^auto-resume(?=\s)/iu.test(control)) return { kind: 'invalid-auto-resume' }
+  if (control === 'auto-resume' || /^auto-resume(?=\s)/iu.test(input)) return { kind: 'invalid-auto-resume' }
   if (/^edit(?=\s)/iu.test(input)) return { kind: 'edit', objective: input.slice(4).trim() }
   return { kind: 'create', objective: input }
 }
@@ -64,15 +64,16 @@ function phaseLabel(phase: GoalPhase): string {
 
 /** Commands that are meaningful from one exact live state. */
 function commandHint(goal: GoalView): string {
+  const autoResume = `/goal auto-resume ${goal.autoResume ? 'off' : 'on'}`
   if (goal.phase === 'active') {
     return goal.activation === 'armed'
-      ? '/goal edit <objective>, /goal pause, /goal clear'
-      : '/goal edit <objective>, /goal resume, /goal clear'
+      ? `/goal edit <objective>, /goal pause, ${autoResume}, /goal clear`
+      : `/goal edit <objective>, /goal resume, ${autoResume}, /goal clear`
   }
   switch (goal.phase) {
     case 'paused':
     case 'blocked':
-      return '/goal edit <objective>, /goal resume, /goal clear'
+      return `/goal edit <objective>, /goal resume, ${autoResume}, /goal clear`
     case 'complete':
       return '/goal <objective>, /goal clear'
     /* v8 ignore next 2 -- the active branch and every non-active phase are handled above */

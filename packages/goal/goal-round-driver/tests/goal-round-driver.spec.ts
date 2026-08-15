@@ -872,7 +872,7 @@ describe('same-session goal driving', () => {
   it('resets process-local scheduling state at a session-start edge', async () => {
     const test = await harness([textResponse('after explicit resume')])
     const created = test.ctx.goals.create(test.agent, { objective: 'restart safely', maxGoalRounds: 1 })
-    agentEvents(test.ctx, test.agent).emit('agent/session-start', { source: 'resume' })
+    agentEvents(test.ctx, test.agent).emit('agent/session-start', { source: 'resume', intent: 'interactive' })
     await Promise.resolve()
 
     expect(test.ctx.goals.get(test.agent)).toMatchObject({ activation: 'disarmed', roundsStarted: 0 })
@@ -1125,6 +1125,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     readonly script?: ScriptEntry[]
     readonly config?: goalSession.Config
     readonly fork?: boolean
+    readonly intent?: 'interactive' | 'maintenance'
   }): Promise<{ ctx: Context; agent: Agent; adapter: ScriptedAdapter }> {
     const ctx = new Context()
     contexts.push(ctx)
@@ -1138,6 +1139,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     const handle = await ctx.agents.resume({
       resumeSessionId: options.sessionId,
       agentOptions: { provider: 'mock', model: 'mock' },
+      ...options.intent === undefined ? {} : { intent: options.intent },
     })
     return { ctx, agent: handle.agent, adapter }
   }
@@ -1185,6 +1187,20 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     const resumed = await resumeInto({ ...seeded, script: [] })
 
     expect(resumed.agent.session.header.parentSession).toBeDefined()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({
+      phase: 'active',
+      autoResume: true,
+      activation: 'disarmed',
+    })
+    expect(admittedRounds(resumed.agent)).toEqual([1])
+    expect(resumed.adapter.requests).toHaveLength(0)
+  })
+
+  it('leaves a maintenance resume disarmed so metadata work spends no rounds', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true })
+    const resumed = await resumeInto({ ...seeded, script: [], intent: 'maintenance' })
+
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({
       phase: 'active',

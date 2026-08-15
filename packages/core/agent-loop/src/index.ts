@@ -17,6 +17,7 @@ import type {
   AgentSetup,
   CreateAgentOptions,
   ResumeAgentOptions,
+  SessionStartIntent,
   SessionStartSource,
 } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
@@ -152,7 +153,7 @@ interface PreparedAgent {
   /** Aborts when the factory unloads, the caller cancels, or teardown begins — ends any setup await. */
   signal: AbortSignal
   /** Enter registries, announce, notify session-start, and start the machine. */
-  publish(source: SessionStartSource): AgentHandle
+  publish(source: SessionStartSource, intent: SessionStartIntent): AgentHandle
   /** Reverse teardown: stop the machine, unregister, unwind the scope. Memoized. */
   dispose(): Promise<void>
 }
@@ -553,7 +554,7 @@ export class AgentLoop extends Service implements AgentFactory {
       return {
         agent,
         signal: abort.signal,
-        publish: (source) => {
+        publish: (source, intent) => {
           assertLive()
           detachSession = agent.ctx.sessions.enter(session)
           detachAgent = loopCtx.agents.enter(agent, ownerCtx.agent)
@@ -564,7 +565,7 @@ export class AgentLoop extends Service implements AgentFactory {
           // A synchronous announce/session-start listener may have started
           // teardown; the machine is already live (delivery works from the
           // session-start extension point), so only the liveness recheck is owed.
-          emitAgentEvent(loopCtx, agent, 'agent/session-start', { source })
+          emitAgentEvent(loopCtx, agent, 'agent/session-start', { source, intent })
           assertLive()
           return { agent, dispose }
         },
@@ -590,7 +591,7 @@ export class AgentLoop extends Service implements AgentFactory {
     using preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, { meta }))
     const prepared = this.prepare(this.ctx, id, options, preparation.session)
     try {
-      return prepared.publish('startup').agent
+      return prepared.publish('startup', 'interactive').agent
     } catch (error: unknown) {
       void prepared.dispose()
       throw error
@@ -630,6 +631,7 @@ export class AgentLoop extends Service implements AgentFactory {
     setup: AgentSetup | undefined,
     signal: AbortSignal | undefined,
     source: SessionStartSource,
+    intent: SessionStartIntent = 'interactive',
   ): Promise<AgentHandle> {
     using ownedPreparation = preparation
     const session = ownedPreparation.session
@@ -637,7 +639,7 @@ export class AgentLoop extends Service implements AgentFactory {
     try {
       const setupCommit = await raceAbort(setup?.(prepared.agent.ctx), prepared.signal, id)
       setupCommit?.commit()
-      return prepared.publish(source)
+      return prepared.publish(source, intent)
     } catch (error: unknown) {
       await prepared.dispose()
       throw error
@@ -700,6 +702,7 @@ export class AgentLoop extends Service implements AgentFactory {
           options.setup,
           options.signal,
           'resume',
+          options.intent ?? 'interactive',
         )
       } finally {
         preparation?.[Symbol.dispose]()

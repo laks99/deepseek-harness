@@ -38,6 +38,8 @@ import type {
   GoalRef,
   GoalSnapshot,
   GoalView,
+  RemoteCreateGoalRequest,
+  RemoteEditGoalRequest,
 } from './types.ts'
 import type {
   GoalChangeMeta,
@@ -278,8 +280,6 @@ export class GoalService extends TypertRemoteService {
    * @param request - at least one replacement field.
    * @returns the edited view.
    */
-  // Only `edit` may replace autoResume; every other transition preserves it.
-  @Remote('edit')
   edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView {
     const cache = this.prepareMutation(agent)
     const current = this.expectCurrent(cache, ref)
@@ -592,9 +592,21 @@ export class GoalService extends TypertRemoteService {
    * @returns the created Goal identity.
    */
   @Remote('create')
-  remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult {
+  remoteExportCreate(agent: Agent, request: RemoteCreateGoalRequest): CreateGoalResult {
     const view = this.create(agent, request)
     return { ref: { id: view.id, revision: view.revision } }
+  }
+
+  /**
+   * Edit one Goal through the remote boundary.
+   * @param agent - exact live Agent resolved from the wire identity.
+   * @param ref - expected current revision.
+   * @param request - replacement objective and/or round cap.
+   * @returns the edited view.
+   */
+  @Remote('edit')
+  remoteExportEdit(agent: Agent, ref: GoalRef, request: RemoteEditGoalRequest): GoalView {
+    return this.edit(agent, ref, request)
   }
 }
 

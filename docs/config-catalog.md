@@ -162,7 +162,7 @@ export interface Config {
 
 Depends on: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md)
 
-Source: [`packages/core/agent-loop/src/index.ts:255`](../packages/core/agent-loop/src/index.ts)
+Source: [`packages/core/agent-loop/src/index.ts:256`](../packages/core/agent-loop/src/index.ts)
 
 <a id="deepseek-aidsh-agent-presets"></a>
 
@@ -683,7 +683,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/goal/goal/src/index.ts:117`](../packages/goal/goal/src/index.ts)
+Source: [`packages/goal/goal/src/index.ts:119`](../packages/goal/goal/src/index.ts)
 
 <a id="deepseek-aidsh-goal-round-driver"></a>
 

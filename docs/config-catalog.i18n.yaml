@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/config-catalog.md
-config-catalog.md: 37124c14d644e43c5c388d59cbfdb872b43e678f
-config-catalog.zh.md: 7702574bb829abfd8b3f8d2575e146f30a4f8570
+config-catalog.md: c1ce6f7e003ff4e53638fec7354b34031cad893d
+config-catalog.zh.md: 33ed6e208b4dfbf38cc8230365efff472c92aef1

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-15-goal-auto-resume.md
-2026-08-15-goal-auto-resume.md: d40ae550aecbe924c3cd79617ddc71d9724eb5dd
-2026-08-15-goal-auto-resume.zh.md: 8125587f397fdba1c3c23d908b680415282b2b15
+2026-08-15-goal-auto-resume.md: 14b7b48670ee29f611fc4c052ff5bf2c3a96513c
+2026-08-15-goal-auto-resume.zh.md: e3a4be1c83c6a70d4d3ab75ee5c1064aebc52d46

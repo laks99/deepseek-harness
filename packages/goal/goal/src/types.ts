@@ -23,10 +23,21 @@ export interface GoalRef {
   readonly revision: number
 }
 
-/** Input whose omitted round cap is resolved by the service configuration. */
-export interface CreateGoalRequest {
+/**
+ * Remote-face create payload. `autoResume` is deliberately absent: granting
+ * standing authorization for unattended continuation requires host-attested
+ * human input in a runtime-root turn, and no RPC caller carries that
+ * attestation. Excluding the field here removes it from the generated wire
+ * codec, so the enforcement is the boundary itself rather than a check a
+ * later verb could forget.
+ */
+export interface RemoteCreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
+}
+
+/** Input whose omitted round cap is resolved by the service configuration. */
+export interface CreateGoalRequest extends RemoteCreateGoalRequest {
   /** Standing human authorization to continue after a session resume; omitted means no. */
   readonly autoResume?: boolean
 }
@@ -36,10 +47,17 @@ export interface CreateGoalResult {
   readonly ref: GoalRef
 }
 
-/** Fields changed by an edit; at least one must be present. */
-export interface EditGoalRequest {
+/**
+ * Remote-face edit payload. `autoResume` is absent for the same reason it is
+ * absent from {@link RemoteCreateGoalRequest}.
+ */
+export interface RemoteEditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
+}
+
+/** Fields changed by an edit; at least one must be present. */
+export interface EditGoalRequest extends RemoteEditGoalRequest {
   readonly autoResume?: boolean
 }
 

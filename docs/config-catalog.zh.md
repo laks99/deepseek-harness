@@ -164,7 +164,7 @@ export interface Config {
 
 依赖：[`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md)
 
-来源：[`packages/core/agent-loop/src/index.ts:255`](../packages/core/agent-loop/src/index.ts)
+来源：[`packages/core/agent-loop/src/index.ts:256`](../packages/core/agent-loop/src/index.ts)
 
 <a id="deepseek-aidsh-agent-presets"></a>
 
@@ -685,7 +685,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/goal/goal/src/index.ts:117`](../packages/goal/goal/src/index.ts)
+来源：[`packages/goal/goal/src/index.ts:119`](../packages/goal/goal/src/index.ts)
 
 <a id="deepseek-aidsh-goal-round-driver"></a>
 

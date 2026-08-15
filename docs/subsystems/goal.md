@@ -18,7 +18,9 @@ interface GoalRef {
 }
 ```
 
-The durable phase answers what happened to the objective. Process-local activation separately answers whether a continuation consumer may start another round, and the durable `autoResume` flag answers whether the human pre-authorized re-arming after a session resume. Only `edit` may replace `autoResume`; every other transition preserves it, and acting on it is a consumer decision ([`dsh-goal-round-driver`](../../packages/goal/goal-round-driver/README.md#auto-resume)).
+The durable phase answers what happened to the objective. Process-local activation separately answers whether a continuation consumer may start another round, and the durable `autoResume` flag answers whether the human pre-authorized re-arming after a session resume. Only `edit` may replace `autoResume`; every other transition preserves it, and acting on it is a consumer decision ([`dsh-goal-round-driver`](../../packages/goal/goal-round-driver/README.md#auto-resume)). The driver acts only on an `interactive` resume: a Host that resumes a session merely to rename it, read its model catalog, change its model, or swap its preset passes the `maintenance` intent, so incidental metadata work never starts spending model rounds. The intent is process-local and never logged, because the round it would authorize is itself a durable event.
+
+The Remote face carries neither `autoResume` field. `RemoteCreateGoalRequest` and `RemoteEditGoalRequest` are the wire payload types, so the generated codec drops a smuggled value: standing authorization for unattended continuation needs a host-attested human turn, which no RPC caller has.
 
 ```ts type-equiv
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -122,9 +124,7 @@ Creation separates caller omission from the deployment choice, which `create()` 
 
 ```ts type-equiv
 /** Input whose omitted round cap is resolved by the service configuration. */
-interface CreateGoalRequest {
-  readonly objective: string
-  readonly maxGoalRounds?: number
+interface CreateGoalRequest extends RemoteCreateGoalRequest {
   /** Standing human authorization to continue after a session resume; omitted means no. */
   readonly autoResume?: boolean
 }
@@ -132,10 +132,36 @@ interface CreateGoalRequest {
 
 ```ts type-equiv
 /** Fields changed by an edit; at least one must be present. */
-interface EditGoalRequest {
+interface EditGoalRequest extends RemoteEditGoalRequest {
+  readonly autoResume?: boolean
+}
+```
+
+The Remote face's payloads are the same requests without the opt-in, so the generated wire codec cannot carry it.
+
+```ts type-equiv
+/**
+ * Remote-face create payload. `autoResume` is deliberately absent: granting
+ * standing authorization for unattended continuation requires host-attested
+ * human input in a runtime-root turn, and no RPC caller carries that
+ * attestation. Excluding the field here removes it from the generated wire
+ * codec, so the enforcement is the boundary itself rather than a check a
+ * later verb could forget.
+ */
+interface RemoteCreateGoalRequest {
+  readonly objective: string
+  readonly maxGoalRounds?: number
+}
+```
+
+```ts type-equiv
+/**
+ * Remote-face edit payload. `autoResume` is absent for the same reason it is
+ * absent from {@link RemoteCreateGoalRequest}.
+ */
+interface RemoteEditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
-  readonly autoResume?: boolean
 }
 ```
 
@@ -202,7 +228,7 @@ create(agent: Agent, request: CreateGoalRequest): GoalView
  * @param request - at least one replacement field.
  * @returns the edited view.
  */
-@Remote('edit') edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
+edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
 
 /**
  * Pause an active goal and disarm automatic continuation.
@@ -252,12 +278,21 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
  * @param request - objective and optional round cap.
  * @returns the created Goal identity.
  */
-@Remote('create') remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult
+@Remote('create') remoteExportCreate(agent: Agent, request: RemoteCreateGoalRequest): CreateGoalResult
+
+/**
+ * Edit one Goal through the remote boundary.
+ * @param agent - exact live Agent resolved from the wire identity.
+ * @param ref - expected current revision.
+ * @param request - replacement objective and/or round cap.
+ * @returns the edited view.
+ */
+@Remote('edit') remoteExportEdit(agent: Agent, ref: GoalRef, request: RemoteEditGoalRequest): GoalView
 ```
 
 Types: [Agent](core.md)
 
-Source: [`packages/goal/goal/src/index.ts:186`](../../packages/goal/goal/src/index.ts)
+Source: [`packages/goal/goal/src/index.ts:188`](../../packages/goal/goal/src/index.ts)
 
 <a id="goal-events"></a>
 

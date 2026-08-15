@@ -218,6 +218,16 @@
     },
     {
       "doc": "docs/subsystems/goal.md",
+      "symbol": "RemoteCreateGoalRequest",
+      "source": "packages/goal/goal/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/goal.md",
+      "symbol": "RemoteEditGoalRequest",
+      "source": "packages/goal/goal/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/goal.md",
       "symbol": "GoalChanged",
       "source": "packages/goal/goal/src/domain.ts"
     },
@@ -1933,6 +1943,11 @@
     {
       "doc": "docs/subsystems/core.md",
       "symbol": "AgentOptions",
+      "source": "packages/core/agent/src/runtime-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/core.md",
+      "symbol": "SessionStartIntent",
       "source": "packages/core/agent/src/runtime-types.ts"
     },
     {

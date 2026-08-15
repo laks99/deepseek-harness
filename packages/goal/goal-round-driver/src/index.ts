@@ -206,14 +206,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
 
     const goal = currentGoal(state)
-    if (goal === undefined) return
     if (state.autoResumePending) {
+      // Spent at the first quiescent pass whatever it finds, so the resume
+      // edge cannot re-arm a goal some later human action created.
       state.autoResumePending = false
       // A successful re-arm publishes `goal/changed`, which requests the next
       // pass; that pass observes the armed goal and reserves its round.
-      if (reArm(state, goal)) return
+      if (goal !== undefined && reArm(state, goal)) return
     }
-    if (goal.phase !== 'active' || goal.activation !== 'armed') return
+    if (goal === undefined || goal.phase !== 'active' || goal.activation !== 'armed') return
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'round-limit',
@@ -301,12 +302,14 @@ export function apply(ctx: Context, config: Config = {}): void {
 
     ctx.on('agent/created', ({ agent }) => { stateFor(agent) })
     ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
-    ctx.on('agent/session-start', ({ agent, source }) => {
+    ctx.on('agent/session-start', ({ agent, source, intent }) => {
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
-      if (source !== 'resume') return
+      // A maintenance resume only needs a live agent to read or edit metadata;
+      // continuing the goal there would spend model rounds nobody asked for.
+      if (source !== 'resume' || intent !== 'interactive') return
       // The goal domain disarms on this same edge, so the decision is deferred
       // to the next drive pass, where every session-start listener has settled.
       state.autoResumePending = true

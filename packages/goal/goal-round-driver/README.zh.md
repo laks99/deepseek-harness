@@ -43,9 +43,11 @@
 
 ## 会话恢复后自动续行
 
-被人类标记 `autoResume` 的目标带有在进程重启后继续工作的长期授权。source 为 `resume` 的 `agent/session-start` 恰好开启一次重新启用机会，并在下一次 idle 驱动轮次中兑现，使包括 goal 领域自身停用续行在内的所有 session-start 监听器都已完成。只有当 `allowAutoResume` 打开、持久目标 phase 为 active 且设置了 `autoResume` 并仍有剩余容量、会话头部不含 `parentSession` 时，驱动器才会重新启用续行。重新启用会提交一次普通的 `resume` 变更，因此这次重新激活可以像人类 resume 一样从日志重建，Round 上限也从持久的 `roundsStarted` 继续计数，而不是重新开始。
+被人类标记 `autoResume` 的目标带有在进程重启后继续工作的长期授权。source 为 `resume` 且 intent 为 `interactive` 的 `agent/session-start` 恰好开启一次重新启用机会，并在下一次 idle 驱动轮次中兑现，使包括 goal 领域自身停用续行在内的所有 session-start 监听器都已完成。只有当 `allowAutoResume` 打开、持久目标 phase 为 active 且设置了 `autoResume` 并仍有剩余容量、会话头部不含 `parentSession` 时，驱动器才会重新启用续行。重新启用会提交一次普通的 `resume` 变更，因此这次重新激活可以像人类 resume 一样从日志重建，Round 上限也从持久的 `roundsStarted` 继续计数，而不是重新开始。
 
-这一种情形之外的一切都保持停用续行，需要人类介入。phase 为 paused、blocked 或 complete 的目标绝不会重新启用续行，因为它们的持久 phase 已经记录了人类尚未复审的决定。即使设置了该标志，fork 出的谱系也绝不重新启用续行：fork 会继承目标及其已准入 Round，因此两条谱系在同一 Round 预算下继续同一目标会重复工作。source 为 `startup`、`clear` 与 `compact` 的 session-start 完全不开启机会。驱动器绝不自行设置 `autoResume`；只有经由 [`dsh-tool-goal`](../tool-goal/README.md) 或 `/goal` 的人类背书 create 或 edit 才能设置。
+`intent` 区分“人类打算在此会话中工作”与“调用方只是需要一个活跃 agent”。宿主重命名会话、读取模型目录、切换模型或更换 agent preset 时，以 `maintenance` 恢复会话；用这种方式触碰已归档会话不得开始消耗模型 Round。有意的 resume 路径——CLI、SDK、调度器——使用默认的 `interactive`。该 intent 是进程本地的，绝不写入日志：排入的 Round 本身就是持久事件，因此不记录恢复原因也能保持回放一致。
+
+这一种情形之外的一切都保持停用续行，需要人类介入。phase 为 paused、blocked 或 complete 的目标绝不会重新启用续行，因为它们的持久 phase 已经记录了人类尚未复审的决定。即使设置了该标志，fork 出的谱系也绝不重新启用续行：fork 会继承目标及其已准入 Round，因此两条谱系在同一 Round 预算下继续同一目标会重复工作。source 为 `startup` 的 session-start 同样不开启机会；`clear` 与 `compact` 是 `SessionStartSource` 中今天没有任何生产方发出的成员，即使将来出现也不会开启机会。驱动器绝不自行设置 `autoResume`；只有经由 [`dsh-tool-goal`](../tool-goal/README.md) 或 `/goal` 的人类背书 create 或 edit 才能设置。
 
 取消会移除 inbox 中待处理的工作，或留下 agent 范围的 aborted 状态。在下一次 idle 检查点，驱动器会暂停存在已预留或已准入尝试的 goal，避免取消后自动重启；与 goal 尝试无关的取消只会撤销进程本地续行权限。如果 pause 变更失败，驱动器会回退到停用续行。插件 teardown 会关闭准入，停用所有活跃 goal 的续行，以 `parent` cause 取消正在进行的工作，并在事件防护仍生效的情况下等待驱动器和 agent 完全停稳。
 
@@ -72,4 +74,5 @@
 - **已接受队列的卸载竞态**：Cordis 插件卸载是异步的。已经被 agent inbox 接受的 goal 提示词可以在卸载开始前启动并消耗其 Round；teardown 随后会取消请求、停用 goal 的续行并等待完全停稳。不会再启动后续 Round。
 - **只有 Round 上限，不是资源预算**：token、货币、时间与提供方配额策略保持独立。对应的会话事件不会归属于 goal 消息，也不会映射为 goal 阻塞代码。
 - **异常情况不自动重试**：暂时性的提供方与持久化失败需要之后由用户授权 resume，而不会采用隐式重试策略。
-- **自动续行只覆盖 resume**：source 为 `compact` 或 `clear` 的 session-start 与今天一样停用 `autoResume` 目标的续行；压缩边界是否应保留自动续行是一个待解问题，归属于 compaction seam。
+- **自动续行只覆盖 interactive resume**：`clear` 与 `compact` 是今天没有生产方的 session-start source，因此无人触发；如果压缩边界将来会重新发布会话，它是否应保留自动续行是一个待解问题，归属于 compaction seam。
+- **恢复的目标没有跨进程锁**：两个进程恢复同一份持久会话时都会重新启用续行并各自排入 Round，在同一 Round 预算下重复工作。fork 规则已按谱系拒绝这一类风险，而 resume 路径没有等价栅栏，因为 harness 中尚无组件拥有跨进程会话归属权。
