@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {
+      "op": "prompt",
+      "text": "Remember that this project runs its tests with `pnpm run test:coverage`, then tell me it is saved."
+    }
+  ]
+}

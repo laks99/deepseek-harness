@@ -38,10 +38,9 @@
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`、`list_agents`、`send_message` | `ctx.tools`、`ctx.subagents`、`ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 这些是控制可继续后台 subagent 的全局命名工具：绑定提供方的 `tool-subagent` 实例注册不同的委派工具；本包注册一次 `send_message` 和 `interrupt_agent`，另由 `list_agents` 通过单独加载的 `/list-agents` 插件提供，其目录行使用 sessionProjections 和实时 Agent 注册表。 |
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`、`ctx.systemPrompt`、`a live continuable in-process child Agent` | `tool/call`、`tool/result`、`a user-role message in the direct parent session` | - | 按可继续的进程内子级注册，而非全局注册，因此该 schema 仅在这种子级内部可见，并且不受其全局 `toolFilter` 影响。同一份贡献还会安装子级作用域的 `tool:report` 系统提示词 section，本目录不渲染该 section。面向父级的 `send_message` 工具单独安装。 |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`、`job_list`、`job_output` | `ctx.tools`、`ctx.jobs`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`user/message via agent.inject() for background completion notices` | - | 与任务种类无关的后台任务控制器：后台 bash 命令、PTY 发送和 subagent 都通过相同的 3 个工具读取、列出和终止。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。 |
-| `@deepseek-ai/dsh-tool-artifact` | `artifact` | `ctx.tools`、`ctx.artifactStore`、`owning Agent session`、`ctx.webServer at call time for the served URL` | `tool/call`、`artifact/saved`、`tool/result` | - | 没有 `ctx.artifactStore` 时不会注册该工具。成功时返回一行，指明所发布的版本——挂载了 web 服务器时是 URL，没有挂载时是标识符——绝不返回文档本身。当调用省略名称与媒体类型时，`update` 会沿用已存版本中的这两项。 |
+| `@deepseek-ai/dsh-tool-memory` | `memory` | `ctx.tools`、`ctx.systemPrompt`、`ctx.memoryStore`、`owning Agent session for write` | `tool/call`、`memory/written`、`tool/result` | - | 没有 `ctx.memoryStore` 时，工具及其 `tool:memory` 提示词分节都不会注册。`MEMORY.md` 是部署方在每次请求时加载的索引；其他每个文件都按需读取。一次写入整体替换一个文件并追加 `memory/written`；读取与列出不写日志。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
-| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`、`gh_pr_create`、`gh_pr_diff`、`gh_pr_view` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | 这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
@@ -1685,13 +1684,13 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 与任务种类无关的后台任务控制器：后台 bash 命令、PTY 发送和 subagent 都通过相同的 3 个工具读取、列出和终止。加载该插件会挂接控制器，从而启用生产方的 `ctx.jobs.start()`。
 
-<a id="deepseek-aidsh-tool-artifact"></a>
+<a id="deepseek-aidsh-tool-memory"></a>
 
-## `@deepseek-ai/dsh-tool-artifact`
+## `@deepseek-ai/dsh-tool-memory`
 
-### `artifact`
+### `memory`
 
-发布一份供用户阅读的自包含文档：完整的 HTML 页面、markdown 文档或纯文本。请用它产出用户会打开并保留的交付物——报告、总结、独立页面——而不是属于工作目录的源文件（那些请用文件系统工具写入），也不是应当直接写在回复里的简短答案。`create` 发布一份新文档并返回它的标识符；`update` 发布已有文档的下一个版本，整体替换全文（不存在局部编辑——每次调用都要发送完整文档）。只发送自包含的文本：该文档在没有网络访问的环境中显示，因此请内联每一段样式与脚本，并把图片以 data URI 形式嵌入。文档内部的链接、表单和下载都不起作用，不要依赖它们。markdown 文档会被下载而不是在浏览器中渲染；需要让用户直接阅读页面时，请使用 text/html。结果只有一行，指明所发布的版本以及用户可以在哪里打开它。
+Read and write durable notes for this workspace that survive between sessions. MEMORY.md is the index and is always loaded, so keep it short: one line per topic file naming what it holds. Everything else is a topic file you load on demand with `read` when the work touches it. `write` replaces a file in full (there are no partial edits — send the complete text every call), `read` returns one file, and `list` names every stored file with its size. File names are ^[A-Za-z0-9_-]+\.md$: letters, digits, `_`, and `-`, ending in `.md`. Memory is per workspace and is not shared with other projects.
 
 ```json
 {
@@ -1699,44 +1698,31 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
   "properties": {
     "command": {
       "type": "string",
-      "description": "create (publish a new document) | update (publish the next version of an existing one).",
+      "description": "read (return one file) | write (replace one file in full) | list (name every stored file).",
       "enum": [
-        "create",
-        "update"
+        "read",
+        "write",
+        "list"
       ]
     },
     "name": {
       "type": "string",
-      "description": "Display name shown to the user. Required for create; on update it renames, and is otherwise carried over."
-    },
-    "artifact_id": {
-      "type": "string",
-      "description": "Identifier a previous call returned. Required for update; rejected for create."
-    },
-    "media_type": {
-      "type": "string",
-      "description": "Media type of `text`. Defaults to text/html on create; carried over on update.",
-      "enum": [
-        "text/html",
-        "text/markdown",
-        "text/plain"
-      ]
+      "description": "The memory file, for example MEMORY.md. Required for read and write; rejected for list."
     },
     "text": {
       "type": "string",
-      "description": "The COMPLETE document. It replaces the previous version in full."
+      "description": "The COMPLETE next content of the file. Required for write; rejected otherwise."
     }
   },
   "required": [
-    "command",
-    "text"
+    "command"
   ]
 }
 ```
 
-来源：[`packages/artifact/tool-artifact/src/index.ts`](../packages/artifact/tool-artifact/src/index.ts)
+来源：[`packages/memory/tool-memory/src/index.ts`](../packages/memory/tool-memory/src/index.ts)
 
-没有 `ctx.artifactStore` 时不会注册该工具。成功时返回一行，指明所发布的版本——挂载了 web 服务器时是 URL，没有挂载时是标识符——绝不返回文档本身。当调用省略名称与媒体类型时，`update` 会沿用已存版本中的这两项。
+没有 `ctx.memoryStore` 时，工具及其 `tool:memory` 提示词分节都不会注册。`MEMORY.md` 是部署方在每次请求时加载的索引；其他每个文件都按需读取。一次写入整体替换一个文件并追加 `memory/written`；读取与列出不写日志。
 
 <a id="deepseek-aidsh-tool-todo"></a>
 
@@ -1883,137 +1869,6 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 ```
 
 来源：[`packages/workflow/tool-workflow/src/index.ts`](../packages/workflow/tool-workflow/src/index.ts)
-
-<a id="deepseek-aidsh-tool-github"></a>
-
-## `@deepseek-ai/dsh-tool-github`
-
-### `gh_pr_comment`
-
-通过 gh CLI 在 GitHub pull request 上发表评论。这会发布到 GITHUB，且评论对所有能看到该仓库的人可见：只有用户在本次对话中要求你评论时才调用。评论会发到会话正在工作的那个仓库的 pull request。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch to comment on."
-    },
-    "body": {
-      "type": "string",
-      "description": "Comment body in markdown."
-    }
-  },
-  "required": [
-    "pr",
-    "body"
-  ]
-}
-```
-
-来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_create`
-
-通过 gh CLI 在 GitHub 上创建新的 pull request。这会发布到 GITHUB：只有用户在本次对话中要求创建 pull request 时才调用。`title` 与 `body` 由你根据分支的提交与 diff 自行撰写——先阅读它们——并在仓库有 pull request 模板或 Test Plan 约定时遵循它们。pull request 从会话正在工作的那个仓库的当前分支创建。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "title": {
-      "type": "string",
-      "description": "Pull-request title."
-    },
-    "body": {
-      "type": "string",
-      "description": "Pull-request description in markdown, written by you from the branch's changes."
-    },
-    "base": {
-      "type": "string",
-      "description": "Branch to merge into. Omit to use the repository default branch."
-    },
-    "draft": {
-      "type": "boolean",
-      "description": "Open the pull request as a draft."
-    }
-  },
-  "required": [
-    "title",
-    "body"
-  ]
-}
-```
-
-来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_diff`
-
-通过 gh CLI 读取一个 GitHub pull request 的统一 diff。省略 `pr` 则针对当前分支的 pull request。diff 有上限，返回其开头部分；被截断时会附带一条指明上限的提示——需要其余内容时直接读取变更文件。本工具只读，不会改动 GitHub 上的任何内容。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
-    },
-    "repo": {
-      "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
-    }
-  }
-}
-```
-
-来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_view`
-
-通过 gh CLI 读取一个 GitHub pull request：编号、标题、状态、URL、作者、base 与 head 分支，以及描述正文。省略 `pr` 则读取当前分支的 pull request。请用它替代 bash 的 `gh`/`curl` 调用，以便结果被解析并设界。本工具只读，不会改动 GitHub 上的任何内容。
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
-    },
-    "repo": {
-      "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
-    }
-  }
-}
-```
-
-来源：[`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-这四个 gh_pr_* 工具围绕 pull request 生命周期封装主机上的 `gh` CLI。`gh` 每次调用都在 PATH 上解析，从不在加载时探测，因此在没有它的主机上 schema 完全相同，而那里的调用会以 GH_NOT_INSTALLED 失败。gh_pr_create 与 gh_pr_comment 会发布到 GitHub：本包注册了一个 `tools/pre-execute` 监听器，在两者运行前请求审批，且没有可以禁用它的配置；基础 bundle 以 `disabled: true` 发布整行，使对外的面成为选择加入。模型参数不可能变成 gh 选项：pull request 目标位于选项终止符之后，且任何以 `-` 开头的命令行值都会被拒绝。
 
 <a id="deepseek-aidsh-tool-web"></a>
 

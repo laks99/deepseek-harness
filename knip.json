@@ -787,7 +787,10 @@
       "ignoreDependencies": [
         "@deepseek-ai/dsh-artifact-local",
         "@deepseek-ai/dsh-code-runtime-worker-thread",
-        "@deepseek-ai/dsh-tool-artifact"
+        "@deepseek-ai/dsh-memory-context",
+        "@deepseek-ai/dsh-memory-local",
+        "@deepseek-ai/dsh-tool-artifact",
+        "@deepseek-ai/dsh-tool-memory"
       ]
     },
     "packages/bundle/web-app": {

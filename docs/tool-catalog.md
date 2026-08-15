@@ -36,10 +36,9 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
-| `@deepseek-ai/dsh-tool-artifact` | `artifact` | `ctx.tools`, `ctx.artifactStore`, `owning Agent session`, `ctx.webServer at call time for the served URL` | `tool/call`, `artifact/saved`, `tool/result` | - | The tool is not registered without `ctx.artifactStore`. Success returns one line naming the published version — a URL where a web server is mounted, the identifier where none is — never the document itself. `update` carries the stored name and media type over when the call omits them. |
+| `@deepseek-ai/dsh-tool-memory` | `memory` | `ctx.tools`, `ctx.systemPrompt`, `ctx.memoryStore`, `owning Agent session for write` | `tool/call`, `memory/written`, `tool/result` | - | Neither the tool nor its `tool:memory` prompt section is registered without `ctx.memoryStore`. `MEMORY.md` is the index a deployment loads on every request; every other file is read on demand. A write replaces one file in full and appends `memory/written`; read and list log nothing. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
-| `@deepseek-ai/dsh-tool-github` | `gh_pr_comment`, `gh_pr_create`, `gh_pr_diff`, `gh_pr_view` | `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs, with no config to disable it, and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. A model argument cannot become a gh option: the pull-request target follows an option terminator and any command-line value starting with `-` is refused. |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
@@ -1681,13 +1680,13 @@ Source: [`packages/jobs/tool-jobs/src/index.ts`](../packages/jobs/tool-jobs/src/
 
 The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`.
 
-<a id="deepseek-aidsh-tool-artifact"></a>
+<a id="deepseek-aidsh-tool-memory"></a>
 
-## `@deepseek-ai/dsh-tool-artifact`
+## `@deepseek-ai/dsh-tool-memory`
 
-### `artifact`
+### `memory`
 
-Publish a self-contained document for the user to read: a full HTML page, a markdown document, or plain text. Use it for a deliverable the user will open and keep — a report, a summary, a standalone page — not for source files that belong in the working directory (write those with the filesystem tools) and not for a short answer that belongs in your reply. `create` publishes a new document and returns its identifier; `update` publishes the next version of an existing one, replacing the whole text (there are no partial edits — send the complete document every call). Send only self-contained text: the document is displayed with no network access, so inline every style and script and embed images as data URIs. Links, forms, and downloads inside the document do not work, so do not rely on them. A markdown document downloads instead of rendering in the browser; use text/html when the user should read the page directly. The result is one line naming the published version and where the user can open it.
+Read and write durable notes for this workspace that survive between sessions. MEMORY.md is the index and is always loaded, so keep it short: one line per topic file naming what it holds. Everything else is a topic file you load on demand with `read` when the work touches it. `write` replaces a file in full (there are no partial edits — send the complete text every call), `read` returns one file, and `list` names every stored file with its size. File names are ^[A-Za-z0-9_-]+\.md$: letters, digits, `_`, and `-`, ending in `.md`. Memory is per workspace and is not shared with other projects.
 
 ```json
 {
@@ -1695,44 +1694,31 @@ Publish a self-contained document for the user to read: a full HTML page, a mark
   "properties": {
     "command": {
       "type": "string",
-      "description": "create (publish a new document) | update (publish the next version of an existing one).",
+      "description": "read (return one file) | write (replace one file in full) | list (name every stored file).",
       "enum": [
-        "create",
-        "update"
+        "read",
+        "write",
+        "list"
       ]
     },
     "name": {
       "type": "string",
-      "description": "Display name shown to the user. Required for create; on update it renames, and is otherwise carried over."
-    },
-    "artifact_id": {
-      "type": "string",
-      "description": "Identifier a previous call returned. Required for update; rejected for create."
-    },
-    "media_type": {
-      "type": "string",
-      "description": "Media type of `text`. Defaults to text/html on create; carried over on update.",
-      "enum": [
-        "text/html",
-        "text/markdown",
-        "text/plain"
-      ]
+      "description": "The memory file, for example MEMORY.md. Required for read and write; rejected for list."
     },
     "text": {
       "type": "string",
-      "description": "The COMPLETE document. It replaces the previous version in full."
+      "description": "The COMPLETE next content of the file. Required for write; rejected otherwise."
     }
   },
   "required": [
-    "command",
-    "text"
+    "command"
   ]
 }
 ```
 
-Source: [`packages/artifact/tool-artifact/src/index.ts`](../packages/artifact/tool-artifact/src/index.ts)
+Source: [`packages/memory/tool-memory/src/index.ts`](../packages/memory/tool-memory/src/index.ts)
 
-The tool is not registered without `ctx.artifactStore`. Success returns one line naming the published version — a URL where a web server is mounted, the identifier where none is — never the document itself. `update` carries the stored name and media type over when the call omits them.
+Neither the tool nor its `tool:memory` prompt section is registered without `ctx.memoryStore`. `MEMORY.md` is the index a deployment loads on every request; every other file is read on demand. A write replaces one file in full and appends `memory/written`; read and list log nothing.
 
 <a id="deepseek-aidsh-tool-todo"></a>
 
@@ -1878,137 +1864,6 @@ Constraints: concurrency and total-agent caps apply; no filesystem, network, tim
 ```
 
 Source: [`packages/workflow/tool-workflow/src/index.ts`](../packages/workflow/tool-workflow/src/index.ts)
-
-<a id="deepseek-aidsh-tool-github"></a>
-
-## `@deepseek-ai/dsh-tool-github`
-
-### `gh_pr_comment`
-
-Post a comment on a GitHub pull request through the gh CLI. THIS PUBLISHES TO GITHUB and the comment is visible to everyone who can see the repository: call it only when the user asked you to comment in this conversation. The comment goes to a pull request of the repository the session is working in.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch to comment on."
-    },
-    "body": {
-      "type": "string",
-      "description": "Comment body in markdown."
-    }
-  },
-  "required": [
-    "pr",
-    "body"
-  ]
-}
-```
-
-Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_create`
-
-Open a new pull request on GitHub through the gh CLI. THIS PUBLISHES TO GITHUB: call it only when the user asked for a pull request in this conversation. Write `title` and `body` yourself from the branch's commits and diff — read them first — and follow the repository's pull-request template or Test Plan conventions when it has them. The pull request is opened from the current branch of the repository the session is working in.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "title": {
-      "type": "string",
-      "description": "Pull-request title."
-    },
-    "body": {
-      "type": "string",
-      "description": "Pull-request description in markdown, written by you from the branch's changes."
-    },
-    "base": {
-      "type": "string",
-      "description": "Branch to merge into. Omit to use the repository default branch."
-    },
-    "draft": {
-      "type": "boolean",
-      "description": "Open the pull request as a draft."
-    }
-  },
-  "required": [
-    "title",
-    "body"
-  ]
-}
-```
-
-Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_diff`
-
-Read the unified diff of one GitHub pull request through the gh CLI. Omit `pr` to diff the current branch's pull request. The diff is capped and its head is returned, with a notice naming the cap when it is cut — read the changed files directly when you need the rest. This tool only reads; it changes nothing on GitHub.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
-    },
-    "repo": {
-      "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
-    }
-  }
-}
-```
-
-Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-### `gh_pr_view`
-
-Read one GitHub pull request through the gh CLI: its number, title, state, URL, author, base and head branches, and description body. Omit `pr` to read the pull request for the current branch. Use this instead of a bash `gh`/`curl` call so the result is parsed and bounded. This tool only reads; it changes nothing on GitHub.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "pr": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "description": "Pull-request number, URL, or head branch. Omit to use the current branch."
-    },
-    "repo": {
-      "type": "string",
-      "description": "OWNER/REPO to read instead of the repository the session is working in. Requires `pr` — there is no current-branch fallback in another repository."
-    }
-  }
-}
-```
-
-Source: [`packages/github/tool-github/src/index.ts`](../packages/github/tool-github/src/index.ts)
-
-The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs, with no config to disable it, and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. A model argument cannot become a gh option: the pull-request target follows an option terminator and any command-line value starting with `-` is refused.
 
 <a id="deepseek-aidsh-tool-web"></a>
 

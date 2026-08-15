@@ -907,6 +907,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'memoryStore',
+    summary: 'Abstract memory storage service.',
+    description: 'Abstract memory storage service. Subclass, implement root, then load the subclass as a plugin — it registers as `ctx.memoryStore` (one implementation per context; loading a second throws, cordis\' standard duplicate-service behavior).\n\nSemantics every implementation must honor:\n\n- root is total and performs no durable write: naming a workspace that has never stored a memory yields a root whose `list` is empty and whose `read` answers `undefined`.\n- Two calls naming the same directory — by any spelling that resolves to it — yield roots over the same stored files, and two calls naming different directories never do. Memory does not cross workspaces.\n- `write` replaces the named file\'s content in FULL and publishes it atomically: a failed write leaves the previous content readable, and a concurrent reader observes either the old or the new content, never a partial one.\n- Every name entering `read`, `write`, or a listing is validated with ensureMemoryName BEFORE it is joined onto any storage location.',
+    methods: [
+      {
+        signature: 'abstract root(cwd: string): MemoryRoot',
+        description: 'The memory files belonging to one workspace.',
+        parameters: [{ name: 'cwd', description: 'the workspace directory whose memory is wanted; implementations canonicalize it.' }],
+        returns: 'that workspace\'s root; distinct spellings of one directory share a root.',
+      },
+    ],
+  },
+  {
     key: 'messageFeedback',
     summary: 'Storage-domain sidecar service.',
     description: 'Storage-domain sidecar service. It inspects persisted Session history and never creates or resumes an Agent or Session.',
@@ -3420,6 +3433,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ManualCompactAgentContext',
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
+  },
+  {
+    name: 'MemoryEntry',
+    declaration: 'export interface MemoryEntry {\n    name: string;\n    bytes: number;\n}',
+  },
+  {
+    name: 'MemoryRoot',
+    declaration: 'export interface MemoryRoot {\n    readonly indexPath: string;\n    read(name: string): Promise<string | undefined>;\n    write(name: string, text: string): Promise<void>;\n    list(): Promise<MemoryEntry[]>;\n}',
   },
   {
     name: 'Message',

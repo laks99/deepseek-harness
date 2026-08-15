@@ -41,6 +41,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [web.md](web.md) | the web access seam: `WebSearchRequest`/`Result`, `WebFetchRequest`/`Result`, `WebFetchBody`, provider availability, `WebError` |
 | [spill.md](spill.md) | the spill storage seam: `SaveTextSpill`, `SpillOwner`/`SpillSource`, `SpillRef`, the branded `SpillLocator` |
 | [artifact-store.md](artifact-store.md) | the artifact storage seam: the branded `ArtifactId` version chain, `ArtifactRecord`/`SaveArtifact`/`StoredArtifact`, the log-only `artifact/saved` event, the local layout |
+| [memory-store.md](memory-store.md) | the durable memory seam: per-workspace `MemoryRoot`, the accepted note names, the log-only `memory/written` event, the local layout, loading the index into a request |
 | [workflow.md](workflow.md) | the workflow seam: `WorkflowStartRequest`, `WorkflowMeta`, `WorkflowRun`/`Result`, the `workflow/*` event payloads, `WorkflowError` fatality |
 | [jobs.md](jobs.md) | the background-job runtime: branded `JobId`s, the producer contract, consumer views, and `ctx.jobs` service behavior |
 | [permission-presets.md](permission-presets.md) | the permission-preset layer: `PresetSpec`/`PresetOption`, the derived `custom` state, the log-only `permission/preset` event |

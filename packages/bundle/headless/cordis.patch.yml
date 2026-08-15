@@ -36,6 +36,27 @@
     - id: tool-artifact
       name: '@deepseek-ai/dsh-tool-artifact'
 
+    # Durable per-workspace notes: the local backend
+    # (packages/memory/memory-local, owner-private files below DSH_HOME) under
+    # the model-facing tool (packages/memory/tool-memory) and the loader that
+    # puts MEMORY.md into every session's first request
+    # (packages/memory/memory-context). The three rows are opt-in together:
+    # enabling them changes what a LATER session's model reads, and a
+    # deployment decides when its agent should start carrying notes forward.
+    # Enabling the tool without the loader keeps notes the model can only read
+    # back by name.
+    - id: memory-local
+      name: '@deepseek-ai/dsh-memory-local'
+      disabled: true
+
+    - id: tool-memory
+      name: '@deepseek-ai/dsh-tool-memory'
+      disabled: true
+
+    - id: memory-context
+      name: '@deepseek-ai/dsh-memory-context'
+      disabled: true
+
     - id: headless-startup
       name: '@deepseek-ai/dsh-headless/startup'
 

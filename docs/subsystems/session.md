@@ -333,7 +333,7 @@ interface LogIntent {
 }
 ```
 
-Accepted only on non-surface types, and optional there: an appended log event is required-on-read unless its producer marks it. A surface event takes a `SurfaceIntent` instead and cannot be marked at all, which is the correct asymmetry — an event that produces a model message is never safe for a reader to skip. `@deepseek-ai/dsh-approval-auto`'s `approval/auto-review` audit record is the first producer to set it, and `artifact/saved` is its second.
+Accepted only on non-surface types, and optional there: an appended log event is required-on-read unless its producer marks it. A surface event takes a `SurfaceIntent` instead and cannot be marked at all, which is the correct asymmetry — an event that produces a model message is never safe for a reader to skip. Marking an event ignorable is a claim about reconstruction, not about importance: a reader that meets an unrecognized type without the marker MUST refuse the log rather than skip the event, so the default costs an over-refusal while a wrong `true` costs a silently gutted session. `@deepseek-ai/dsh-approval-auto`'s `approval/auto-review` audit record is the first producer to set it, `artifact/saved` is its second, and `memory/written` is its third.
 
 ### `SessionSurface` — the live readonly surface projection
 

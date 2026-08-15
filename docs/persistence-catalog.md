@@ -539,6 +539,28 @@ Source: [`packages/llm/llm-retry/src/types.ts:9`](../packages/llm/llm-retry/src/
 
 Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
 
+### `memory/*`
+
+<a id="memorywritten--log-only"></a>
+
+#### `memory/written` — log-only
+
+```ts persistence-catalog
+/**
+ * One memory file's content was replaced — log-only audit (like
+ * `permission/preset`; NOT a surface event, carries no `surfaceOp`),
+ * appended once per successful write and marked ignorable because losing
+ * it cannot change how the rest of the log reconstructs. The content
+ * itself stays in the store, so replaying the log never re-admits memory
+ * bytes into the model transcript; the digest is what lets a reader tell
+ * whether a later session read back the same content this write stored.
+ * @param data - the file's name, the written content's UTF-8 byte length, and its SHA-256 digest.
+ */
+'memory/written': MemoryWrittenEventData
+```
+
+Source: [`packages/memory/memory/src/index.ts:51`](../packages/memory/memory/src/index.ts)
+
 ### `permission/*`
 
 <a id="permissionpreset--log-only"></a>

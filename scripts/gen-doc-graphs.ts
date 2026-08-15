@@ -115,6 +115,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Keeps a named, versioned text deliverable under a stable identity; the seam owns identity, the media vocabulary, and the log event, while a backend owns where bytes live.',
   },
   {
+    key: 'memoryStore',
+    pkg: 'memory',
+    title: 'Per-workspace durable memory',
+    mode: 'seam',
+    implementations: ['memory-local'],
+    consumers: ['tool-memory', 'memory-context'],
+    note: 'Keeps one workspace\'s notes so a later session starts knowing what an earlier one learned; the seam owns the naming rules and the log event, while a backend owns where notes live.',
+  },
+  {
     key: 'llm',
     pkg: 'llm',
     title: 'LLM adapter registry',

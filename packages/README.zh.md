@@ -35,6 +35,7 @@ npm scope 为 `@deepseek-ai/dsh-*`；Cordis `Service` 子类和函数插件通�
 | [`web/`](web/README.md) | Web 能力系列：seam、搜索／获取提供方实现和面向模型的 Web 工具 | 产品：稳定 API |
 | [`attachment/`](attachment/README.md) | 持久附件标识、校验、本地内容寻址存储 | 产品：稳定 API |
 | [`artifact/`](artifact/README.md) | 持久产物标识、版本管理、本地私有存储 | 产品：稳定 API |
+| [`memory/`](memory/README.md) | 按工作区划分的持久化 agent 记忆：命名规则、本地私有存储、面向模型的工具、请求注入 | 产品：稳定 API |
 | [`spill/`](spill/README.md) | spill 能力系列：存储 seam、本地实现、工具结果 spill 策略 | 产品：稳定 API |
 | [`todo/`](todo/README.md) | 面向模型的 `todo_write` 工具 | 产品：稳定 API |
 | [`github/`](github/README.md) | 基于用户 `gh` CLI 的 GitHub pull request 工具（选择加入） | 产品：稳定 API |
