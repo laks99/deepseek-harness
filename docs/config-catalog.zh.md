@@ -320,6 +320,33 @@ export interface Config {
 
 来源：[`packages/core/agent-tool-presentation/src/index.ts:38`](../packages/core/agent-tool-presentation/src/index.ts)
 
+<a id="deepseek-aidsh-approval-auto"></a>
+
+## `@deepseek-ai/dsh-approval-auto`
+
+需要：`tools`
+
+```ts config-catalog
+/** Deployment policy for the automatic approval judge. */
+export interface Config {
+  /**
+   * Whether escalations are reviewed. Default `false`: auto mode is opt-in,
+   * because it converts decisions a human would otherwise make.
+   */
+  enabled?: boolean
+  /** Explicit review provider route; must be paired with `model`. */
+  provider?: string
+  /** Explicit review model id; must be paired with `provider`. */
+  model?: string
+  /** Output-token cap for one review reply (default 512). */
+  maxOutputTokens?: number
+  /** End-to-end deadline for one review request in milliseconds (default 20000). */
+  timeoutMs?: number
+}
+```
+
+来源：[`packages/interaction/approval-auto/src/index.ts:83`](../packages/interaction/approval-auto/src/index.ts)
+
 <a id="deepseek-aidsh-artifact-local"></a>
 
 ## `@deepseek-ai/dsh-artifact-local`
@@ -665,14 +692,19 @@ export interface Config {
 需要：`agentDefaultModel` · `agents` · `sessions`
 
 ```ts config-catalog
-/** Plugin config: the task resolved from this app's injected provider service. */
+/** Plugin config: the invocation this app's injected provider service resolved. */
 export interface Config {
   /** The prompt text for the single run. */
   task: string
+  /** What the run writes to stdout; `text` prints only the final assistant message. */
+  outputFormat: OutputFormat
 }
+
+/** One member of {@link OUTPUT_FORMATS}. */
+export type OutputFormat = typeof OUTPUT_FORMATS[number]
 ```
 
-来源：[`packages/bundle/headless/src/index.ts:31`](../packages/bundle/headless/src/index.ts)
+来源：[`packages/bundle/headless/src/index.ts:32`](../packages/bundle/headless/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-claude-code"></a>
 
@@ -1349,6 +1381,61 @@ export interface PresetSpec {
 依赖：[`ApprovalPolicy`](subsystems/approval.md) · [`SandboxMode`](subsystems/sandbox.md)
 
 来源：[`packages/interaction/permission-presets/src/index.ts:140`](../packages/interaction/permission-presets/src/index.ts)
+
+<a id="deepseek-aidsh-permission-rules"></a>
+
+## `@deepseek-ai/dsh-permission-rules`
+
+需要：`tools`
+
+```ts config-catalog
+/** The {@link PermissionRuleService} config. */
+export interface Config {
+  /**
+   * The deployment's policy table, in declaration order. Every row names a
+   * tool exactly; `commandPrefix` and `pathGlob` narrow it further. An empty
+   * table judges nothing.
+   */
+  rules?: Rule[]
+}
+
+/** One configured policy row. */
+export interface Rule extends RuleMatcher {
+  /** The decision this row contributes when it selects a call. */
+  action: RuleAction
+  /** The user- and model-visible sentence explaining the decision. */
+  reason?: string
+}
+
+/**
+ * The matcher fields a configured rule and a durable grant share. Every
+ * declared field must hold for the matcher to select a call, and a matcher
+ * naming an argument the call does not carry never selects it.
+ */
+export interface RuleMatcher {
+  /** Exact tool name; a call for any other tool is not selected. */
+  tool: string
+  /**
+   * Prefix of the call's `command` argument, compared after trimming and
+   * collapsing whitespace runs on both sides. Only a string `command`
+   * argument can satisfy it — this is a literal prefix, not shell syntax.
+   */
+  commandPrefix?: string
+  /**
+   * Glob over the call's `path` argument, or `file_path` when the call carries
+   * no `path` key at all — a present but non-string `path` is the call's path
+   * subject and simply fails to match, rather than falling through to
+   * `file_path`. `*` spans one path segment, `**` spans any number; every
+   * other character is literal and the pattern is anchored at both ends.
+   */
+  pathGlob?: string
+}
+
+/** What a matching rule decides for a tool call. */
+export type RuleAction = 'allow' | 'deny' | 'ask'
+```
+
+来源：[`packages/interaction/permission-rules/src/index.ts:53`](../packages/interaction/permission-rules/src/index.ts)
 
 <a id="deepseek-aidsh-persona"></a>
 
@@ -2928,6 +3015,13 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * When false (default), refuse a fetch target that resolves to a private, loopback,
+   * link-local, CGNAT, unique-local, or multicast address, or to an IPv6 address that
+   * embeds an arbitrary IPv4 one (v4-mapped, v4-compatible, 6to4, Teredo). Set true only
+   * for a deployment that intentionally targets internal services.
+   */
+  allowPrivateNetwork?: boolean
 }
 ```
 
