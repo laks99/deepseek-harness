@@ -46,6 +46,19 @@ The [Python SDK tutorial](https://github.com/deepseek-ai/deepseek-harness/blob/m
 
 `HarnessClient` retains discovered subagent ancestry for the lifetime of the runtime process. During each `Session.run()`, `RunResult.notifications` and `on_notification` receive the root session and all known descendant notifications in wire order, including nested subagent lifecycle and session events. `RunResult.events` contains root-session events only, so descendant messages cannot replace the root response. The low-level `session_prompt()` returns the queued `MessageId` immediately; callers that bypass `Session.run()` own any later activity boundary themselves.
 
+`HarnessClient.cancel(session_id)` stops a session's activity and returns the runtime's issuance status: `"cancelled"` (something was in flight), `"idle"` (nothing was — cancelling a quiescent session is a normal result, not an error), or `"unknown-session"`. It is idempotent, and it reports issuance rather than settlement: the cancelled agent reaches quiescence in a later `session.status` notification, which is what ends the `Session.run()` interval. `Session.run()` blocks the calling thread, so cancel it from another one — the client serializes its own writes:
+
+```py
+import threading
+
+with DeepSeekHarness() as harness:
+    session = harness.start_session("example-001")
+    threading.Timer(30.0, lambda: harness.client.cancel(session.id)).start()
+    result = session.run("Inspect the repository and fix the failing tests.")
+```
+
+The interrupted `run()` still returns its `RunResult`, with `finish_reason` `"aborted"` for the turn the cancellation ended. Work that was queued but never started stays queued for a later turn. A runtime older than the method raises `JsonRpcError`.
+
 The same behavior can be selected for the runtime subprocess with `DSH_CORDIS_CONFIG`. The injection lives in `HarnessClient.start()`, so the low-level client's default launch gets it too: when the launch resolves to the bundled runtime and neither `cordis` nor a non-empty `DSH_CORDIS_CONFIG` is set (the runtime treats an empty value as absent, and so does the injection check), the bundled default configuration is used; an explicit `runtime_bin`, `bridge_bin`, or `launch_args_override` disables the injection entirely. See the [sdk-runtime README](https://github.com/deepseek-ai/deepseek-harness/blob/master/python/sdk-runtime/README.md) for the runtime carriers (production exe vs dev-only node closure) and how to obtain them.
 
 `cwd` and `runtime_cwd` are resolved to absolute paths before subprocess launch, environment injection, and the wire handshake. The public API exposes only applied options: deployment persona and persistence belong in `cordis.yml`, while `session_root` remains the high-level convenience that sets `DSH_SESSION_ROOT`.

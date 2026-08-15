@@ -67,6 +67,26 @@ interface SdkScenario {
   children: number
   /** Optional scenario-specific live and replay compositions. */
   configs?: { live: string; replay: string }
+  /**
+   * Whether the fixture came from the LIVE API. An authored scenario replays a
+   * hand-written `replay.override.json` (a stream a live model cannot
+   * reproduce) and is never re-recorded.
+   */
+  recorded?: boolean
+  /**
+   * Whether replay is driven by a hand-written `replay.override.json` sidecar
+   * (`hydrateReplayOverride`) instead of the script derived from
+   * `session.jsonl` — the cases a fixture cannot express, like `hang`.
+   * Defaults to false.
+   */
+  overridden?: boolean
+  /**
+   * Abandon the run once the replay adapter writes this cwd-relative marker.
+   * `llm-replay`'s `hang` entry writes it after its prefix chunks reach the
+   * loop and before it waits for cancellation, which is what makes the abort
+   * land at the same point on every run.
+   */
+  cancelOnReadyFile?: string
   /** Environment overrides passed to the runtime subprocess. */
   environment?: Readonly<Record<string, string>>
   /** Cwd-relative files whose final contents are part of the scenario contract. */
@@ -99,6 +119,15 @@ const SCENARIOS: SdkScenario[] = [
     prompt: "Use the subagent tool exactly once with description 'echo probe' and prompt: Reply with exactly: child answer 42. Then reply with the subagent's final answer verbatim.",
     sessionId: 'sdk-snapshot-subagent',
     children: 1,
+  },
+  {
+    name: 'cancel',
+    prompt: 'Start a long task; this turn will be cancelled mid-stream.',
+    sessionId: 'sdk-snapshot-cancel',
+    children: 0,
+    recorded: false,
+    overridden: true,
+    cancelOnReadyFile: '.dsh-snapshot-stream-ready',
   },
   {
     name: 'persistent-tools',
@@ -217,6 +246,25 @@ async function hydrateReplayFixtures(scenario: SdkScenario, cwd: string): Promis
   }))
 }
 
+/** The scenario's replay sidecar, hydrated beside its fixtures, or `undefined`. */
+async function hydrateReplayOverride(scenario: SdkScenario, cwd: string): Promise<string | undefined> {
+  if (scenario.overridden !== true) return undefined
+  const source = join(snapshotsDir, scenario.name, 'replay.override.json')
+  const destination = join(cwd, '.replay-fixtures', basename(source))
+  await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+  return destination
+}
+
+/** Resolve once the replay adapter's readiness marker appears under `cwd`. */
+async function waitForWorkspaceFile(cwd: string, path: string): Promise<void> {
+  const target = join(cwd, path)
+  const deadline = Date.now() + 60_000
+  while (!existsSync(target)) {
+    if (Date.now() > deadline) throw new Error(`replay readiness marker "${path}" did not appear`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
+
 async function readExpectedFile(path: string): Promise<string | MissingFile> {
   try {
     return await readFile(path, 'utf8')
@@ -269,6 +317,7 @@ async function runScenario(scenario: SdkScenario): Promise<{
   const cwd = await mkdtemp(join(tmpdir(), `sdk-snapshot-${scenario.name}-`))
   const sessionsRoot = join(cwd, '.sessions')
   const replayFixtures = recording ? [] : await hydrateReplayFixtures(scenario, cwd)
+  const replayOverride = recording ? undefined : await hydrateReplayOverride(scenario, cwd)
   const launch = resolveExampleLaunch({
     srcBin: runtimeBin,
     configArgs: [],
@@ -289,6 +338,7 @@ async function runScenario(scenario: SdkScenario): Promise<{
       DSH_SNAPSHOT_FILE: parentFixture,
       ...childFixtures.length > 0 ? { DSH_SNAPSHOT_CHILD_FILES: childFixtures.join(delimiter) } : {},
     },
+    ...replayOverride === undefined ? {} : { DSH_SNAPSHOT_OVERRIDE: replayOverride },
     ...scenario.environment,
   }
 
@@ -306,10 +356,24 @@ async function runScenario(scenario: SdkScenario): Promise<{
   })
   try {
     const notifications: HarnessNotification[] = []
-    const result = await harness.run(scenario.prompt.replaceAll('{{cwd}}', cwd), {
+    // The abandonment signal is the product surface under test here: the run
+    // owns its interval and resolves on the cancelled agent's convergence.
+    const abandon = new AbortController()
+    const running = harness.run(scenario.prompt.replaceAll('{{cwd}}', cwd), {
       sessionId: scenario.sessionId,
       onNotification: (notification) => { notifications.push(notification) },
+      ...scenario.cancelOnReadyFile === undefined ? {} : { signal: abandon.signal },
     })
+    if (scenario.cancelOnReadyFile !== undefined) {
+      // If the marker never appears, this throws before `running` settles;
+      // the `finally` block's `harness.close()` then rejects it with
+      // `TransportClosedError`. Absorb that here so the real timeout error is
+      // what the test reports, not a race with an unhandled rejection.
+      running.catch(() => {})
+      await waitForWorkspaceFile(cwd, scenario.cancelOnReadyFile)
+      abandon.abort()
+    }
+    const result = await running
     await harness.close()
     const logs = await persistedLogs(sessionsRoot)
     const observedFiles = Object.fromEntries(await Promise.all(
@@ -345,7 +409,9 @@ function fixtureFiles(scenario: SdkScenario): string[] {
 
 describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
   for (const scenario of SCENARIOS) {
-    it(`replays ${scenario.name} through the SDK`, async () => {
+    // An authored scenario's stream cannot be produced by a live model, so
+    // record mode leaves its committed sidecar and fixture alone.
+    it.skipIf(recording && scenario.recorded === false)(`replays ${scenario.name} through the SDK`, async () => {
       const scenarioDir = join(snapshotsDir, scenario.name)
       const notificationsExpectedPath = join(scenarioDir, 'notifications.expected.jsonl')
       const resultExpectedPath = join(scenarioDir, 'result.expected.json')
@@ -460,6 +526,16 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       if (scenario.children > 0) {
         expect(notifications.some(n => n.method === 'subagent.started')).toBe(true)
         expect(notifications.some(n => n.method === 'subagent.finished')).toBe(true)
+      }
+      if (scenario.cancelOnReadyFile !== undefined) {
+        // The abort resolves the run instead of rejecting it, and what it
+        // returns is the partial interval: the streamed text reached `events`,
+        // while no assistant message was ever committed, so `finalResponse`
+        // stays empty.
+        expect(result.finalResponse).toBe('')
+        expect(result.events.some(event => event.type === 'assistant/chunk')).toBe(true)
+        expect(result.events.findLast(event => event.type === 'turn/end'))
+          .toMatchObject({ data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
       }
     })
   }

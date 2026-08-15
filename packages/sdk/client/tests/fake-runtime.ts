@@ -3,13 +3,12 @@
  * Scripted stand-in for the DeepSeek Harness SDK runtime, driven entirely by
  * env vars — no model, no network, no harness imports. Speaks the runtime's
  * newline-delimited JSON-RPC protocol on stdio: answers `initialize`,
- * `session/prompt` (streaming scripted `session.event` notifications, then
- * `session.finished`, then the response), and `shutdown`.
+ * `session/prompt` (streaming scripted `session.event` and `session.status`
+ * notifications, then the response), `session/cancel`, and `shutdown`.
  *
  * Script vocabulary (all optional):
  * - `FAKE_TEXT`: assistant text for each turn (default `hello from fake runtime`).
- * - `FAKE_STATUS`: the `session.finished` status (default `ok`).
- * - `FAKE_REASON_KIND`: the `session.finished` reason kind (default `completed`; `none` omits the reason).
+ * - `FAKE_REASON_KIND`: the turn's `turn/end` reason kind (default `completed`).
  * - `FAKE_SUBAGENT`: also emit a child session (subagent.started + child event + subagent.finished).
  * - `FAKE_ECHO_CWD`: prefix the assistant text with the process cwd.
  * - `FAKE_ECHO_ENV`: comma-separated env names to echo as `name=value` lines in the assistant text.
@@ -24,8 +23,7 @@
  * - `FAKE_MALFORMED_EVENT`: the turn's `session.event` carries a number as
  *   the event; `FAKE_MALFORMED_MESSAGE`: assistant/message content is not an
  *   array; `FAKE_MESSAGE_WITHOUT_DATA`: assistant/message with no data
- *   member; `FAKE_MALFORMED_REASON`: `session.finished` reason is a bare
- *   string (wire-validation probes).
+ *   member (wire-validation probes).
  * - `FAKE_EMPTY_MESSAGE`: the turn streams a text chunk, then records an empty
  *   assistant/message for a usage-only max-tokens step.
  * - `FAKE_HANG_INIT`: never answer `initialize` (mid-handshake cancel probe).
@@ -33,6 +31,14 @@
  *   arrives, then poll for the GO file before answering (deterministic
  *   cancel-during-handshake window).
  * - `FAKE_HANG_PROMPT`: never answer `session/prompt` (for timeout/dispose tests).
+ * - `FAKE_CANCEL_STATUS`: the `session/cancel` status to answer (default
+ *   `cancelled`). `unknown-session` streams nothing, as the real server does
+ *   for a session it holds no agent for.
+ * - `FAKE_NO_CANCEL`: answer `session/cancel` with the unknown-method error an
+ *   older runtime produces, after streaming the turn closure it still owes.
+ * - `FAKE_IDLE_ON_CANCEL`: `session/prompt` streams an opening turn and a text
+ *   chunk but never reports idle; only `session/cancel` closes the turn and
+ *   reports idle (abort probe: partial output, no assistant message).
  * - `FAKE_STREAM_THEN_MALFORMED`: stream a text chunk for the prompt, then
  *   answer `{}` (no accepted) — same-pipe ordering makes the chunk arrive
  *   before the protocol failure (partial-output retention probe).
@@ -159,6 +165,9 @@ reader.on('line', (line) => {
   const frame = JSON.parse(line) as { id?: string | number; method?: string; params?: Record<string, unknown> }
   if (frame.method === undefined || frame.id === undefined) return
   const respond = (result: object): void => { write({ jsonrpc: '2.0', id: frame.id, result }) }
+  const unknownMethod = (): void => {
+    write({ jsonrpc: '2.0', id: frame.id, error: { code: -32603, message: `unknown method: ${frame.method}` } })
+  }
   switch (frame.method) {
     case 'initialize':
       if (env.FAKE_RECORD_INIT !== undefined) appendFileSync(env.FAKE_RECORD_INIT, `${JSON.stringify(frame.params)}\n`)
@@ -217,9 +226,31 @@ reader.on('line', (line) => {
         respond({})
         return
       }
+      if (env.FAKE_IDLE_ON_CANCEL !== undefined) {
+        event(sessionId, 'turn/start', { turn: 0 })
+        // Streamed before the cancellation and never committed as a message,
+        // so the abandoned run keeps partial events with an empty final response.
+        event(sessionId, 'assistant/chunk', { turn: 0, step: 0, chunk: { type: 'text-delta', index: 0, text: assistantText() } })
+        respond({ messageId })
+        return
+      }
       runTurn(sessionId)
       notify('session.status', { sessionId, status: 'idle' })
       respond({ messageId })
+      return
+    }
+    case 'session/cancel': {
+      const sessionId = sessionIdOf(frame.params)
+      const status = env.FAKE_CANCEL_STATUS ?? 'cancelled'
+      // A session the runtime holds no agent for has no turn to close, so it
+      // streams nothing. Every other answer — including the older runtime's
+      // refusal below — still owes the closure of the turn it was running.
+      if (status !== 'unknown-session') {
+        event(sessionId, 'turn/end', { turn: 0, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+        notify('session.status', { sessionId, status: 'idle' })
+      }
+      if (env.FAKE_NO_CANCEL !== undefined) unknownMethod()
+      else respond({ status })
       return
     }
     case 'shutdown':
@@ -229,6 +260,6 @@ reader.on('line', (line) => {
       if (env.FAKE_IGNORE_EOF === undefined) setImmediate(() => process.exit(0))
       return
     default:
-      write({ jsonrpc: '2.0', id: frame.id, error: { code: -32603, message: `unknown method: ${frame.method}` } })
+      unknownMethod()
   }
 })

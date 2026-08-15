@@ -53,6 +53,7 @@ export const apply = ctx => globalThis.__headlessStartupApply(ctx)
     `  inject: [${HEADLESS_STARTUP_SERVICE}]`,
     '  config:',
     '    task: !!js ctx.headlessStartup.task',
+    '    outputFormat: !!js ctx.headlessStartup.outputFormat',
     '- id: headless-startup',
     `  name: ${pathToFileURL(join(dir, 'startup.mjs')).href}`,
     '',
@@ -83,9 +84,24 @@ export const apply = ctx => globalThis.__headlessStartupApply(ctx)
 describe('headless command-line provider', () => {
   it('joins the task positional into the runner config', async () => {
     const { task, observed } = await bootStartup(['run', 'the', 'tests'])
-    expect(task).toEqual({ task: 'run the tests' })
-    expect(observed.runnerConfig).toEqual({ task: 'run the tests' })
+    expect(task).toEqual({ task: 'run the tests', outputFormat: 'text' })
+    expect(observed.runnerConfig).toEqual({ task: 'run the tests', outputFormat: 'text' })
     expect(observed.exits).toEqual([])
+  })
+
+  it.each(['text', 'stream-json'] as const)('resolves --output-format %s', async (format) => {
+    const { task, observed } = await bootStartup(['--output-format', format, 'run the tests'])
+    expect(task).toEqual({ task: 'run the tests', outputFormat: format })
+    expect(observed.runnerConfig).toEqual({ task: 'run the tests', outputFormat: format })
+    expect(observed.exits).toEqual([])
+  })
+
+  it('rejects an unknown output format by naming both supported values', async () => {
+    const { task, observed } = await bootStartup(['--output-format', 'jsonl', 'run the tests'])
+    expect(observed.out).toContain('--output-format must be text or stream-json, got "jsonl"')
+    expect(task).toBeUndefined()
+    expect(observed.runnerConfig).toBeUndefined()
+    expect(observed.exits).toEqual([1])
   })
 
   it.each([{ args: [] }, { args: ['   '] }])('rejects an invocation with no non-whitespace task ($args)', async ({ args }) => {
@@ -99,6 +115,8 @@ describe('headless command-line provider', () => {
   it('prints its own help and leaves the runner pending', async () => {
     const { task, observed } = await bootStartup(['--help'])
     expect(observed.out).toContain('dsh --profile headless')
+    expect(observed.out).toContain('--output-format <format>')
+    expect(observed.out).toContain('stream-json')
     expect(task).toBeUndefined()
     expect(observed.runnerConfig).toBeUndefined()
     expect(observed.exits).toEqual([0])

@@ -649,14 +649,19 @@ export interface Config {
 需要：`agentDefaultModel` · `agents` · `sessions`
 
 ```ts config-catalog
-/** Plugin config: the task resolved from this app's injected provider service. */
+/** Plugin config: the invocation this app's injected provider service resolved. */
 export interface Config {
   /** The prompt text for the single run. */
   task: string
+  /** What the run writes to stdout; `text` prints only the final assistant message. */
+  outputFormat: OutputFormat
 }
+
+/** One member of {@link OUTPUT_FORMATS}. */
+export type OutputFormat = typeof OUTPUT_FORMATS[number]
 ```
 
-来源：[`packages/bundle/headless/src/index.ts:31`](../packages/bundle/headless/src/index.ts)
+来源：[`packages/bundle/headless/src/index.ts:32`](../packages/bundle/headless/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-claude-code"></a>
 

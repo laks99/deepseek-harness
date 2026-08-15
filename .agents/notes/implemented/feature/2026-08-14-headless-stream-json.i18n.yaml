@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-14-headless-stream-json.md
+2026-08-14-headless-stream-json.md: b3835d761d88ba7294a18379a87fcede117f8b63
+2026-08-14-headless-stream-json.zh.md: e406a2f2b0b7f6f2dc4c7d046cffb7f56d5068d6

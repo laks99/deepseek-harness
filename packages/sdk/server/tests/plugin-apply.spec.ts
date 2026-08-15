@@ -126,9 +126,16 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-/** Keyless SSE endpoint for completing a prompt turn. */
-async function mockCompletionServer(): Promise<{ url: string; requests: unknown[] }> {
+/**
+ * Keyless SSE endpoint for completing a prompt turn.
+ * @param options.hold - leave each completion open until `release`, so a test
+ * can act while the model request is genuinely in flight.
+ */
+async function mockCompletionServer(
+  options: { hold?: boolean } = {},
+): Promise<{ url: string; requests: unknown[]; release(): void }> {
   const requests: unknown[] = []
+  const held = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     let body = ''
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
@@ -136,17 +143,23 @@ async function mockCompletionServer(): Promise<{ url: string; requests: unknown[
       requests.push(JSON.parse(body))
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.write('data: {"choices":[{"delta":{"role":"assistant","content":null,"reasoning_content":""}}]}\n\n')
-      response.write('data: {"choices":[{"delta":{"content":"done"}}]}\n\n')
-      response.write('data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
-      response.write('data: [DONE]\n\n')
-      response.end()
+      const finish = (): void => {
+        // A cancelled turn aborts its fetch, destroying this response first.
+        if (response.destroyed || response.writableEnded) return
+        response.write('data: {"choices":[{"delta":{"content":"done"}}]}\n\n')
+        response.write('data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
+        response.write('data: [DONE]\n\n')
+        response.end()
+      }
+      if (options.hold === true) void held.promise.then(finish)
+      else finish()
     })
   })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
-  return { url: `http://127.0.0.1:${address.port}`, requests }
+  return { url: `http://127.0.0.1:${address.port}`, requests, release: () => { held.resolve(undefined) } }
 }
 
 describe('dsh-sdk-jsonrpc-server plugin apply', () => {
@@ -207,6 +220,57 @@ describe('dsh-sdk-jsonrpc-server plugin apply', () => {
         params: { sessionId: 'main', status: 'idle' },
       })
     } finally {
+      await harness.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('answers session/cancel without awaiting the cancelled turn convergence', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-apply-cancel-'))
+    const llmServer = await mockCompletionServer({ hold: true })
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    vi.stubEnv('DEEPSEEK_BASE_URL', llmServer.url)
+    const harness = await mountPlugin(storageDir)
+    try {
+      harness.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { cwd: storageDir, provider: 'deepseek-official', model: 'dsagent-model' } })
+      await harness.waitForFrame(frame => frame.id === 1, 'initialize response')
+      harness.send({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'session/prompt',
+        params: { sessionId: 'main', contentBlocks: [{ type: 'text', text: 'take your time' }] },
+      })
+      await waitFor(() => llmServer.requests.length > 0 ? true : undefined, 'model request in flight')
+
+      harness.send({ jsonrpc: '2.0', id: 3, method: 'session/cancel', params: { sessionId: 'main' } })
+      const cancelled = await harness.waitForFrame(frame => frame.id === 3, 'cancel response')
+      expect(cancelled).toEqual({ jsonrpc: '2.0', id: 3, result: { status: 'cancelled' } })
+
+      const idle = await harness.waitForFrame(
+        frame => frame.method === 'session.status'
+          && (frame.params as { status?: string } | undefined)?.status === 'idle',
+        'idle session status',
+      )
+      // The handler does not await convergence: a reply that waited could only
+      // be written after the idle notification it waited for. The ordering is
+      // this composition's evidence for that, not a wire guarantee clients may
+      // depend on.
+      expect(harness.frames().indexOf(cancelled)).toBeLessThan(harness.frames().indexOf(idle))
+      expect(harness.frames().findLast(frame =>
+        frame.method === 'session.event'
+        && (frame.params as { event?: { type?: string } } | undefined)?.event?.type === 'turn/end',
+      )).toMatchObject({
+        params: { event: { data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } } },
+      })
+
+      // An id the runtime holds no agent for is a result, not an error frame.
+      harness.send({ jsonrpc: '2.0', id: 4, method: 'session/cancel', params: { sessionId: 'never-prompted' } })
+      expect(await harness.waitForFrame(frame => frame.id === 4, 'unknown-session response'))
+        .toEqual({ jsonrpc: '2.0', id: 4, result: { status: 'unknown-session' } })
+    } finally {
+      // Releasing here, not after the assertions, keeps a failed expectation
+      // from leaving the held response open and hanging the suite's teardown.
+      llmServer.release()
       await harness.dispose()
       await rm(storageDir, { recursive: true, force: true })
     }

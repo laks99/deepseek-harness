@@ -172,6 +172,10 @@ function expectedDshPackageFiles(manifest: PackageManifest): readonly string[] {
     // A surface bundle's startup row is its own bundle: the Loader imports it
     // as a row module, so it cannot ride inside the package entry.
     ...exportDefault(manifest, './startup') === './lib/startup.js' ? ['lib/startup.js'] : [],
+    // A wire-format module both the package entry and its startup row import
+    // ships as its own bundle: shared between two entries, it would otherwise
+    // land in a hash-named chunk this exact whitelist cannot publish.
+    ...exportDefault(manifest, './stream-json') === './lib/stream-json.js' ? ['lib/stream-json.js'] : [],
     ...extras,
     // Subpaths whose runtime default is the tsc-emitted tree (lib/types/*.js —
     // browser-safe source channels rehomed off src so plain Node can import

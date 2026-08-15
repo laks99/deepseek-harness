@@ -13,9 +13,9 @@ This directory owns the replay and real-model test composition for a headless co
 pnpm dsh --profile headless "fix the failing test in this workspace"
 ```
 
-The product command is [`dsh --profile headless`](../../apps/cli/README.md): it accepts one nonblank task, creates and persists a fresh session, prints the final assistant text, and exits.
+The product command is [`dsh --profile headless`](../../apps/cli/README.md): it accepts one nonblank task, creates and persists a fresh session, prints the final assistant text, and exits. Its `--output-format stream-json` writes the run's session events and a terminal result frame instead ([format](../../packages/bundle/headless/README.md#output-formats)).
 
-Snapshot suites run this directory's configuration through [`tests/fixtures/headless-driver.ts`](tests/fixtures/headless-driver.ts), an unexported test-only process that emits canonical session events as JSONL before its result record. That stream is test infrastructure, not a supported CLI output format. Child sessions surface only through parent tool events and results.
+Snapshot suites run this directory's configuration through [`tests/fixtures/headless-driver.ts`](tests/fixtures/headless-driver.ts), an unexported test-only process that drives an arbitrary composition through the shipped stream-json writer, so its stdout is the product's format even where no headless runner is mounted. Child sessions surface only through parent tool events and results.
 
 ## E2B POC overlay
 

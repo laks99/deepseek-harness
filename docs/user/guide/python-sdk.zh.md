@@ -78,6 +78,8 @@ with DeepSeekHarness(
 print(result.final_response)
 ```
 
+若要中止耗时过长的任务，可在另一个线程中调用 `harness.client.cancel(session_id)`。被阻塞的 `run()` 随后会返回 agent 停止前它所观察到的工作，而不会因为杀掉运行时而丢失这些内容。
+
 `DeepSeekHarness` 会延迟启动内置运行时，并持续复用，直至退出上下文管理器。复用同一个 harness 与 session id 会保留该会话拥有的 Bash 进程，包括其工作目录、已导出的变量与 shell 函数。独立任务应使用新的 session id；只有下一次调用需要延续同一段持久化对话时，才复用原有 id。
 
 ## 了解示例组合

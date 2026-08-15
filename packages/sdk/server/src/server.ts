@@ -18,6 +18,8 @@ import type {
   InitializeParams,
   InitializeResult,
   JsonRpcTransportPeer,
+  SessionCancelParams,
+  SessionCancelResult,
   SessionEventNotification,
   SessionPromptParams,
   SessionPromptResult,
@@ -131,15 +133,33 @@ export class HarnessSdkJsonRpcServer {
    */
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
     const rec = await this.getOrCreateSession(params.sessionId)
-    // An agent-loop-only reload disposes the loop's agents while this record
-    // survives; a retained agent accepts followup() silently, so validate the
-    // record against the live registry before delivery (as the ACP bridge does).
-    if (this.ctx.agents.get(rec.handle.agent.id) !== rec.handle.agent) {
+    const agent = this.liveAgentOf(rec)
+    if (agent === undefined) {
       throw new Error(`session agent was disposed outside the server: ${params.sessionId}`)
     }
     const message = createUserMessage({ content: params.contentBlocks, source: { kind: 'user' } })
-    rec.handle.agent.followup(message)
+    agent.followup(message)
     return { messageId: message.id }
+  }
+
+  /**
+   * Issue one cancellation against an existing session, never creating one.
+   * The reply reports what the agent was doing when this method acted, not
+   * convergence: a `cancelled` session reaches quiescence through a later
+   * `session.status` notification.
+   * @param params - the session to cancel.
+   * @returns the issuance receipt; a session with no live agent is
+   * `unknown-session` rather than an error.
+   */
+  cancel(params: SessionCancelParams): Promise<SessionCancelResult> {
+    const rec = this.sessions.get(params.sessionId)
+    const agent = rec === undefined ? undefined : this.liveAgentOf(rec)
+    if (agent === undefined) return Promise.resolve({ status: 'unknown-session' })
+    // Read before issuing: cancellation is a no-op on an idle agent, so its
+    // own return value cannot distinguish the two outcomes.
+    const status = agent.status === 'running' ? 'cancelled' : 'idle'
+    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    return Promise.resolve({ status })
   }
 
   /**
@@ -193,11 +213,24 @@ export class HarnessSdkJsonRpcServer {
         return this.initialize(params as unknown as InitializeParams)
       case 'session/prompt':
         return this.prompt(params as unknown as SessionPromptParams)
+      case 'session/cancel':
+        return this.cancel(params as unknown as SessionCancelParams)
       case 'shutdown':
         return this.shutdown()
       default:
         throw new Error(`unknown DeepSeek Harness SDK runtime method: ${method}`)
     }
+  }
+
+  /**
+   * An agent-loop-only reload disposes the loop's agents while this record
+   * survives; a retained agent accepts followup() and cancel() silently, so
+   * every delivery validates the record against the live registry first (as
+   * the ACP bridge does).
+   */
+  private liveAgentOf(rec: SessionRecord): Agent | undefined {
+    const agent = rec.handle.agent
+    return this.ctx.agents.get(agent.id) === agent ? agent : undefined
   }
 
   private async getOrCreateSession(sessionId: string): Promise<SessionRecord> {

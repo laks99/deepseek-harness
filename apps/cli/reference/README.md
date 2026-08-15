@@ -25,9 +25,11 @@ The shipped apps own these command lines:
 | Profile | Arguments |
 |---|---|
 | `web` | `--host`, `--port`, repeatable `--trusted-host` |
-| `headless` | the task text, as the positional argument |
+| `headless` | the task text as the positional argument, `--output-format <text\|stream-json>` |
 
-A one-shot task (`dsh --profile headless "run the tests"`) creates one fresh persisted Agent through the core registry, submits the task, waits for quiescence, and flushes the Session before deriving the last non-empty assistant text and final `turn/end` reason from its durable interval. It prints the text on stdout and exits 0 for `completed`, else 1. An invocation with no task is a usage error from that app. The shipped headless profile mounts no ApiProxy, Host, HTTP server, Web runtime, or browser client; a successful run writes nothing to stderr and opens no listening port.
+A one-shot task (`dsh --profile headless "run the tests"`) creates one fresh persisted Agent through the core registry, submits the task, waits for quiescence, and flushes the Session before deriving the last non-empty assistant text and final `turn/end` reason from its durable interval. It prints the text on stdout and exits 0 for `completed`, else 1. An invocation with no task, or with an `--output-format` other than the two supported values, is a usage error from that app. The shipped headless profile mounts no ApiProxy, Host, HTTP server, Web runtime, or browser client; a successful run writes nothing to stderr and opens no listening port.
+
+`--output-format stream-json` replaces that single text line with one JSON object per line — every session event as it commits, then a terminal `{"type":"result","finalResponse":…,"turnEnd":…}` — and writes nothing else to stdout, while stderr and the exit codes stay as above ([format](../../../packages/bundle/headless/README.md#output-formats)).
 
 Inspect the composed tree without booting it:
 

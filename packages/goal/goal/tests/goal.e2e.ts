@@ -46,8 +46,8 @@ describe('goal domain through a real cordis.yml and headless process', () => {
     expect(result).toMatchObject({
       type: 'result',
     })
-    expect(result['output']).toBeTypeOf('string')
-    expect(result['output']).toContain('CLI tool round trip complete')
+    expect(result['finalResponse']).toBeTypeOf('string')
+    expect(result['finalResponse']).toContain('CLI tool round trip complete')
     expect(events.filter(event => event.type === 'turn/end')).toHaveLength(1)
 
     const changes = events.filter(event => event.type === 'goal/change')
