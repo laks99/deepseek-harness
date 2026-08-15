@@ -312,6 +312,29 @@ interface SurfaceIntent {
 
 只有 `assistant/message` 可以携带存在但为空的 `sourceEventSeqs`；字段不存在时，该事件没有记录这条消息由哪些早期事件产生，但提供方仍可能发出过分片。
 
+### `LogIntent`：仅记录日志事件的 `session.append()` 参数
+
+```ts type-equiv
+/**
+ * Envelope options for a log-only {@link Session.append}, the counterpart of
+ * {@link SurfaceIntent} on non-{@link SurfaceEventType} events. Optional in
+ * full: an appended log event is required-on-read unless its producer says
+ * otherwise.
+ */
+interface LogIntent {
+  /**
+   * Sets {@link SessionEvent.ignorable} on the appended event. A producer marks
+   * `true` only for a purely informational record — an audit line, a
+   * diagnostic — whose loss cannot change how the rest of the log reconstructs,
+   * because the marker is what lets a build that does not know the event type
+   * read the log at all instead of refusing it.
+   */
+  ignorable?: true
+}
+```
+
+只有非 surface 类型才接受它，而且在那里也是可选的：被追加的日志事件默认在读取时必需，除非它的生产者作了标记。surface 事件改为接受 `SurfaceIntent`，且根本无法被标记——这正是应有的不对称：会产生模型消息的事件，读取方永远不能安全跳过。`@deepseek-ai/dsh-approval-auto` 的 `approval/auto-review` 审计记录是首个设置它的生产者，`artifact/saved` 是第二个。
+
 ### `SessionSurface`：实时只读 surface 投影
 
 `Session.surface` 返回会话稳定的 `SessionSurface` 视图。同一个增量管理器在提交前校验追加候选事件，并根据已提交事件推进该投影；调用方可以观察成员关系和替换代次，但不能调用校验。
@@ -444,14 +467,15 @@ declare class Session {
    *
    * @param type - The event type (key of {@link SessionEventMap}).
    * @param data - The event payload; must be JSON-serializable.
-   * @param opts - Surface metadata: `surfaceOp` controls how the event enters
-   *   the ordered surface; `sourceEventSeqs` lists the seq numbers of earlier
-   *   events this one derives from. REQUIRED for
-   *   {@link SurfaceEventType} events (every message-producing event must
-   *   declare how it joins the surface, the sole source of derived model
-   *   history) and
-   *   rejected by the compiler for non-surface types like `turn/start` or
-   *   `assistant/chunk`.
+   * @param opts - Envelope metadata, whose type follows the event kind. A
+   *   {@link SurfaceEventType} REQUIRES a {@link SurfaceIntent} (every
+   *   message-producing event must declare how it joins the surface, the sole
+   *   source of derived model history): `surfaceOp` controls how the event
+   *   enters the ordered surface, `sourceEventSeqs` lists the seq numbers of
+   *   earlier events this one derives from. A non-surface type like
+   *   `turn/start` or `assistant/chunk` rejects surface metadata at compile
+   *   time and instead takes an optional {@link LogIntent}, whose `ignorable`
+   *   marks a purely informational record a reader may skip.
    * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
    *   `data` that entered the log, so reading `event.data` back sees the logged
    *   value, never the caller's still-mutable input.
@@ -472,7 +496,7 @@ declare class Session {
   append<T extends SessionEventType>(
     type: T,
     data: SessionEventMap[T],
-    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: LogIntent]
   ): SessionEvent<T>;
   /**
    * The {@link EpochHeader} in force after the log's last header event — the
@@ -748,7 +772,7 @@ fork(source: SessionForkSource, boundary?: number, childSessionId?: SessionId): 
 
 Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
 
-Source: [`packages/core/session/src/index.ts:792`](../../packages/core/session/src/index.ts)
+Source: [`packages/core/session/src/index.ts:796`](../../packages/core/session/src/index.ts)
 
 <a id="session-events"></a>
 

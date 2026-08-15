@@ -242,6 +242,15 @@
   config:
     allowParallelInProgress: true
 
+# Only the model-facing tool. The artifact STORE stays in the host composition:
+# the API gateway's `GET /api/artifact/<id>` route resolves it on the host, and
+# one artifact outlives the session that published it. What a preset chooses is
+# whether its agent can publish deliverables at all. The tool registers only
+# while a store is mounted, so a host composition without one leaves this row
+# contributing nothing rather than failing.
+- id: tool-artifact
+  name: '@deepseek-ai/dsh-tool-artifact'
+
 # The `web` service and its search provider stay in the host composition; only
 # the model-facing tool is per-session.
 - id: tool-web

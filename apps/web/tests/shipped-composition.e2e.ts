@@ -33,6 +33,7 @@ const FILE_REFERENCE_PROMPT = fileURLToPath(new URL(
  * rationale and its sources.
  */
 const EXPECTED_TOOLS = [
+  'artifact',
   'ask_user_question',
   'bash',
   'create_goal',

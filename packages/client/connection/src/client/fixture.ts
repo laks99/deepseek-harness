@@ -2987,11 +2987,13 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       })
       return Promise.resolve({ accepted: true })
     },
-    // Satisfies the ApiProxy contract type only: the browser export button
-    // hands GET /api/session.export to the native download manager, so this
-    // stub is never reached through the fixture's dispatch.
+    // Satisfies the ApiProxy contract type only: the browser hands both GET
+    // routes to the platform (the export button to the download manager, an
+    // artifact URL to a tab), so neither stub is reached through the
+    // fixture's dispatch.
     downloads: {
       sessionLog: () => Promise.resolve(new Response('fixture mode does not serve session export', { status: 404 })),
+      artifact: () => Promise.resolve(new Response('fixture mode does not serve artifacts', { status: 404 })),
     },
   }
 

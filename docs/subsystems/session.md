@@ -312,6 +312,29 @@ Required for `SurfaceEventType` events — every message-producing event must de
 
 Only `assistant/message` may carry a present empty `sourceEventSeqs`; when the field is absent, the event does not record which earlier events produced the message, and the provider may still have emitted chunks.
 
+### `LogIntent` — the parameter to `session.append()` for a log-only event
+
+```ts type-equiv
+/**
+ * Envelope options for a log-only {@link Session.append}, the counterpart of
+ * {@link SurfaceIntent} on non-{@link SurfaceEventType} events. Optional in
+ * full: an appended log event is required-on-read unless its producer says
+ * otherwise.
+ */
+interface LogIntent {
+  /**
+   * Sets {@link SessionEvent.ignorable} on the appended event. A producer marks
+   * `true` only for a purely informational record — an audit line, a
+   * diagnostic — whose loss cannot change how the rest of the log reconstructs,
+   * because the marker is what lets a build that does not know the event type
+   * read the log at all instead of refusing it.
+   */
+  ignorable?: true
+}
+```
+
+Accepted only on non-surface types, and optional there: an appended log event is required-on-read unless its producer marks it. A surface event takes a `SurfaceIntent` instead and cannot be marked at all, which is the correct asymmetry — an event that produces a model message is never safe for a reader to skip. `@deepseek-ai/dsh-approval-auto`'s `approval/auto-review` audit record is the first producer to set it, and `artifact/saved` is its second.
+
 ### `SessionSurface` — the live readonly surface projection
 
 `Session.surface` returns the session's stable `SessionSurface` view. The same incremental manager validates append candidates before commit and advances this projection from committed events; callers can observe membership and replacement generation but cannot invoke validation.
@@ -444,14 +467,15 @@ declare class Session {
    *
    * @param type - The event type (key of {@link SessionEventMap}).
    * @param data - The event payload; must be JSON-serializable.
-   * @param opts - Surface metadata: `surfaceOp` controls how the event enters
-   *   the ordered surface; `sourceEventSeqs` lists the seq numbers of earlier
-   *   events this one derives from. REQUIRED for
-   *   {@link SurfaceEventType} events (every message-producing event must
-   *   declare how it joins the surface, the sole source of derived model
-   *   history) and
-   *   rejected by the compiler for non-surface types like `turn/start` or
-   *   `assistant/chunk`.
+   * @param opts - Envelope metadata, whose type follows the event kind. A
+   *   {@link SurfaceEventType} REQUIRES a {@link SurfaceIntent} (every
+   *   message-producing event must declare how it joins the surface, the sole
+   *   source of derived model history): `surfaceOp` controls how the event
+   *   enters the ordered surface, `sourceEventSeqs` lists the seq numbers of
+   *   earlier events this one derives from. A non-surface type like
+   *   `turn/start` or `assistant/chunk` rejects surface metadata at compile
+   *   time and instead takes an optional {@link LogIntent}, whose `ignorable`
+   *   marks a purely informational record a reader may skip.
    * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
    *   `data` that entered the log, so reading `event.data` back sees the logged
    *   value, never the caller's still-mutable input.
@@ -472,7 +496,7 @@ declare class Session {
   append<T extends SessionEventType>(
     type: T,
     data: SessionEventMap[T],
-    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: LogIntent]
   ): SessionEvent<T>;
   /**
    * The {@link EpochHeader} in force after the log's last header event — the
@@ -746,7 +770,7 @@ fork(source: SessionForkSource, boundary?: number, childSessionId?: SessionId): 
 
 Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
 
-Source: [`packages/core/session/src/index.ts:792`](../../packages/core/session/src/index.ts)
+Source: [`packages/core/session/src/index.ts:796`](../../packages/core/session/src/index.ts)
 
 <a id="session-events"></a>
 

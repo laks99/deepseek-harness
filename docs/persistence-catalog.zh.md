@@ -92,7 +92,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:343`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:404`](../packages/core/session/src/types.ts)
+来源：[`packages/core/session/src/types.ts:336`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:343`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:421`](../packages/core/session/src/types.ts)
 
 ## 事件
 
@@ -203,6 +203,29 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 ```
 
 来源：[`packages/interaction/user-approval/src/index.ts:67`](../packages/interaction/user-approval/src/index.ts)
+
+### `artifact/*`
+
+<a id="artifactsaved--log-only"></a>
+
+#### `artifact/saved` — log-only
+
+```ts persistence-catalog
+/**
+ * One artifact version reached durable storage — log-only audit (like
+ * `permission/preset`; NOT a surface event, carries no `surfaceOp`),
+ * appended once per successful save and marked ignorable because losing it
+ * cannot change how the rest of the log reconstructs. The record names the
+ * version that was published, not the artifact's current state: a reader
+ * folds the highest `version` per `artifactId` to learn what a viewer would
+ * show. The body itself stays in the store, so replaying the log never
+ * re-admits artifact bytes into the model transcript.
+ * @param data - published version identity, display name, media type, byte length, and version counter.
+ */
+'artifact/saved': ArtifactSavedEventData
+```
+
+来源：[`packages/artifact/artifact/src/index.ts:64`](../packages/artifact/artifact/src/index.ts)
 
 ### `assistant/*`
 
