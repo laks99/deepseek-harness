@@ -66,6 +66,10 @@ flowchart LR
   cfg --> plugin_dsh_base_approval
   plugin_dsh_base_permission["permission<br/>@deepseek-ai/dsh-permission-presets"]
   cfg --> plugin_dsh_base_permission
+  plugin_dsh_base_approval_auto["approval-auto<br/>@deepseek-ai/dsh-approval-auto"]
+  cfg --> plugin_dsh_base_approval_auto
+  plugin_dsh_base_permission_rules["permission-rules<br/>@deepseek-ai/dsh-permission-rules"]
+  cfg --> plugin_dsh_base_permission_rules
   plugin_dsh_base_shell_env["shell-env<br/>@deepseek-ai/dsh-shell-env"]
   cfg --> plugin_dsh_base_shell_env
   plugin_dsh_base_tool_bash["tool-bash<br/>@deepseek-ai/dsh-tool-bash"]
@@ -197,6 +201,8 @@ flowchart LR
 | `pwsh-sandbox` | `@deepseek-ai/dsh-pwsh-sandbox` |
 | `approval` | `@deepseek-ai/dsh-user-approval` |
 | `permission` | `@deepseek-ai/dsh-permission-presets` |
+| `approval-auto` | `@deepseek-ai/dsh-approval-auto` |
+| `permission-rules` | `@deepseek-ai/dsh-permission-rules` |
 | `shell-env` | `@deepseek-ai/dsh-shell-env` |
 | `tool-bash` | `@deepseek-ai/dsh-tool-bash` |
 | `tool-pwsh` | `@deepseek-ai/dsh-tool-pwsh` |

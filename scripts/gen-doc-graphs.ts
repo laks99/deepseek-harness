@@ -433,6 +433,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'User-facing preset table (`workspace-write`/`danger-full-access`) bundling the sandbox-mode and approval-policy knobs; a switch writes one `permission/preset` event through to both knob events.',
   },
   {
+    key: 'permissionRules',
+    pkg: 'permission-rules',
+    title: 'Permission rules',
+    mode: 'core',
+    implementations: [],
+    note: 'Deployment-declared allow/deny/ask rules plus durable user grants, folded most-restrictive-wins and enforced at `tools/pre-execute`; an allow delegates so the decision stays monotonic.',
+  },
+  {
     key: 'codeRuntime',
     pkg: 'code-runtime',
     title: 'Code-execution seam',

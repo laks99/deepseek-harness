@@ -2,7 +2,8 @@
 # real local HTTP fetch provider, the model-facing web tools (fetch only, so
 # the pinned header carries exactly the surface under test), and the loopback
 # fixture server the scenario prompt fetches — deterministic content, no
-# external network, in recording and replay alike.
+# external network, in recording and replay alike. allowPrivateNetwork: true
+# because the fixture server deliberately targets that same loopback address.
 - id: base
   name: '@deepseek-ai/cordis-plugin-include'
   config:
@@ -13,6 +14,8 @@
             name: '@deepseek-ai/dsh-web'
           - id: web-fetch-http
             name: '@deepseek-ai/dsh-web-fetch-http'
+            config:
+              allowPrivateNetwork: true
           - id: web-fetch-fixture
             name: './web-fetch-fixture-server.mjs'
           - id: tool-web

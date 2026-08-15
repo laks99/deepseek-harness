@@ -57,6 +57,7 @@ const SUBAGENT_CONTINUABLE_INHERITANCE_CONFIG = fileURLToPath(
 )
 const LSP_CONFIG = fileURLToPath(new URL('./lsp.cordis.yml', import.meta.url))
 const WEB_CONFIG = fileURLToPath(new URL('../web.cordis.yml', import.meta.url))
+const WEB_BLOCKED_CONFIG = fileURLToPath(new URL('../web-blocked.cordis.yml', import.meta.url))
 const FS_SEARCH_CONFIG = fileURLToPath(new URL('./fs-search.cordis.yml', import.meta.url))
 const PARTIAL_LANDLOCK_CONFIG = fileURLToPath(new URL('../partial-landlock.cordis.yml', import.meta.url))
 const PWSH_CONFIG = fileURLToPath(new URL('./pwsh.cordis.yml', import.meta.url))
@@ -288,6 +289,19 @@ const SCENARIOS: Scenario[] = [
   // turndown conversion. The fetched URL (fixed port) is part of the recorded
   // transcript; replay re-executes the real fetch against the same fixture.
   { name: 'web-fetch', hasModelTurn: true, recorded: true, pinsHeader: true, headerClass: 'web', configPath: WEB_CONFIG },
+  // The same web stack with `allowPrivateNetwork` left at its default: the REAL
+  // guard refuses the loopback target, and the transcript pins the refusal
+  // sentence the model actually reads — the only place the assembled
+  // application's PRIVATE_NETWORK_BLOCKED wording is fixed. Authored, not
+  // recorded: the refusal is deterministic and needs no live model. The overlay
+  // changes no prompt section and no tool schema, so it shares the `web` class.
+  {
+    name: 'web-fetch-private-blocked',
+    hasModelTurn: true,
+    recorded: false,
+    headerClass: 'web',
+    configPath: WEB_BLOCKED_CONFIG,
+  },
   {
     name: 'workspace-edit',
     hasModelTurn: true,

@@ -1,0 +1,34 @@
+# Keyless replay composition for the approval-auto scenario. It includes
+# cordis.yml directly because a config patch cannot target an entry behind a
+# nested include, then adds one ask rule over the shipped `write` tool, enables
+# the judge above it, and replaces the live model with keyless replay.
+#
+# Row order is the composition contract: `approval-auto` is inserted BEFORE
+# `permission-rules` so the judge's `next()` reaches the rule and reviews the
+# `ask` it raised. Headless composes no approval service, so an unreviewed ask
+# would degrade straight to a refusal — the scenario's second write shows that
+# baseline while the first shows the judge resolving one.
+- id: base
+  name: '@deepseek-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - id: llm-deepseek
+        name: '@deepseek-ai/dsh-llm-deepseek'
+        disabled: true
+      - insert:
+          - id: approval-auto
+            name: '@deepseek-ai/dsh-approval-auto'
+            config:
+              enabled: true
+              maxOutputTokens: 64
+              timeoutMs: 20000
+          - id: permission-rules
+            name: '@deepseek-ai/dsh-permission-rules'
+            config:
+              rules:
+                - tool: write
+                  action: ask
+                  reason: writing files needs approval in this deployment
+          - id: llm-replay
+            name: '@deepseek-ai/dsh-llm-replay'
