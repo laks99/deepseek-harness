@@ -25,6 +25,8 @@ import { PwshLocalExecutor } from '@deepseek-ai/dsh-pwsh-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { ArtifactStore } from '@deepseek-ai/dsh-artifact'
+import type { ArtifactId, ArtifactRecord, SaveArtifact, StoredArtifact } from '@deepseek-ai/dsh-artifact'
 import type { ImageAttachmentLimits, ImageAttachmentRef, SaveImageAttachment, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import PlanModeController from '@deepseek-ai/dsh-plan-mode'
@@ -57,6 +59,7 @@ import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
+import * as ToolArtifact from '@deepseek-ai/dsh-tool-artifact'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
@@ -85,6 +88,21 @@ class CatalogAttachmentStore extends AttachmentStore {
 
   override readImage(_ref: ImageAttachmentRef): Promise<StoredImageAttachment> {
     return Promise.reject(new Error('gen-tool-catalog: attachment reads are unreachable during schema harvest'))
+  }
+}
+
+/** Artifact seam marker that makes the store-conditional `artifact` schema harvestable. */
+class CatalogArtifactStore extends ArtifactStore {
+  override save(_input: SaveArtifact): Promise<ArtifactRecord> {
+    return Promise.reject(new Error('gen-tool-catalog: artifact writes are unreachable during schema harvest'))
+  }
+
+  override read(_artifactId: ArtifactId): Promise<StoredArtifact> {
+    return Promise.reject(new Error('gen-tool-catalog: artifact reads are unreachable during schema harvest'))
+  }
+
+  override list(): Promise<ArtifactRecord[]> {
+    return Promise.reject(new Error('gen-tool-catalog: artifact listing is unreachable during schema harvest'))
   }
 }
 
@@ -505,6 +523,21 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers\' `ctx.jobs.start()`.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-artifact',
+    dir: 'tool-artifact',
+    source: 'packages/artifact/tool-artifact/src/index.ts',
+    requires: ['ctx.tools', 'ctx.artifactStore', 'owning Agent session', 'ctx.webServer at call time for the served URL'],
+    writes: ['tool/call', 'artifact/saved', 'tool/result'],
+    async mount(ctx) {
+      // The catalog seam marker opts into the store-conditional `artifact`
+      // schema without artifact I/O; the schema is backend-independent.
+      await ctx.plugin(CatalogArtifactStore)
+      await ctx.plugin(ToolArtifact)
+    },
+    note:
+      'The tool is not registered without `ctx.artifactStore`. Success returns one line naming the published version — a URL where a web server is mounted, the identifier where none is — never the document itself. `update` carries the stored name and media type over when the call omits them.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-todo',

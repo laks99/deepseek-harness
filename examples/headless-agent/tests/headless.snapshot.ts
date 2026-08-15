@@ -31,6 +31,8 @@ const ptyStreamExpected = join(ptyScenarioDir, 'stream-json.expected.jsonl')
 const ptyConfigPath = fileURLToPath(new URL('../pty.cordis.snapshot.yml', import.meta.url))
 const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
+const artifactScenarioDir = join(snapshotsDir, 'artifact-tool')
+const artifactConfigPath = fileURLToPath(new URL('../artifact.cordis.snapshot.yml', import.meta.url))
 const retryScenarioDir = join(snapshotsDir, 'provider-retry')
 const permissionRulesScenarioDir = join(snapshotsDir, 'permission-rules')
 const permissionRulesConfigPath = fileURLToPath(new URL('../permission-rules.cordis.snapshot.yml', import.meta.url))
@@ -186,6 +188,25 @@ function normalizeGoalStream(rawStdout: string, cwd: string): string {
   return parseJsonl(normalizeHeadlessStream(rawStdout, cwd))
     .map(record => JSON.stringify(normalizeGoalTimestamps(record)))
     .join('\n') + '\n'
+}
+
+/**
+ * Replace the identifiers this run's artifact store minted with a stable
+ * token. The identifiers are read off the run's own `artifact/saved` records
+ * rather than matched by spelling, so no unrelated value can be tokenized.
+ */
+function normalizeArtifactStream(rawStdout: string, cwd: string): string {
+  const records = parseJsonl(normalizeHeadlessStream(rawStdout, cwd))
+  const ids = new Set<string>()
+  for (const record of records) {
+    const event = record.event as JsonObject | undefined
+    if (event?.type !== 'artifact/saved') continue
+    const artifactId = (event.data as JsonObject | undefined)?.artifactId
+    if (typeof artifactId === 'string') ids.add(artifactId)
+  }
+  let stream = records.map(record => JSON.stringify(record)).join('\n') + '\n'
+  for (const id of ids) stream = stream.split(id).join('{{artifactId}}')
+  return stream
 }
 
 async function scenarioPrompt(dir: string, label: string): Promise<string> {
@@ -883,6 +904,67 @@ describe('headless stream-json snapshots', () => {
 
     expect(result.stderr).toBe('')
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('publishes one artifact version and reports where it lives', async () => {
+    const prompt = await scenarioPrompt(artifactScenarioDir, 'artifact-tool')
+    const streamExpected = join(artifactScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'artifact tool headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-artifact-tool-',
+      binScript,
+      libBinScript: binScript,
+      configPath: artifactConfigPath,
+      binArgs: [artifactConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(artifactScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(artifactScenarioDir, 'replay.override.json'),
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: (cwd) => { runCwd = cwd },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        // One durable record per published version, marked ignorable because
+        // losing it cannot change how the rest of the log reconstructs.
+        const saved = records.filter(record => record.type === 'artifact/saved')
+        expect(saved).toHaveLength(1)
+        const savedData = saved[0]?.data as JsonObject
+        expect(savedData).toMatchObject({
+          name: 'Release notes',
+          mediaType: 'text/markdown',
+          version: 1,
+          bytes: 69,
+        })
+        expect(saved[0]?.ignorable).toBe(true)
+
+        // The bytes are in the store, not in the transcript: the model reads
+        // one line, and the document itself waits under the published id.
+        const artifactId = savedData.artifactId as string
+        const stored = await readFile(join(cwd, '.dsh', 'artifacts', 'v1', artifactId, '1.md'), 'utf8')
+        expect(stored).toBe('# Release notes\n\n- The artifact tool publishes a versioned document.\n')
+
+        const created = records.find((record) => {
+          if (record.type !== 'tool/result') return false
+          const message = (record.data as JsonObject | undefined)?.message as JsonObject | undefined
+          return (message?.source as JsonObject | undefined)?.callId === 'call_artifact_create'
+        })
+        const createdMessage = (created?.data as JsonObject | undefined)?.message as JsonObject | undefined
+        const createdContent = createdMessage?.content as JsonObject[] | undefined
+        expect(createdContent?.[0]?.isError).toBe(false)
+        const createdBlocks = createdContent?.[0]?.content as JsonObject[] | undefined
+        expect(createdBlocks?.[0]?.text).toBe(`Artifact Release notes v1 saved (id ${artifactId})`)
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeArtifactStream(result.stdout, runCwd)
     if (refreshing) await writeFile(streamExpected, normalized)
     expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)

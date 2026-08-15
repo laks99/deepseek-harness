@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_artifact_create", "name": "artifact", "argumentsDelta": "{\"command\":\"create\",\"name\":\"Release notes\",\"media_type\":\"text/markdown\",\"text\":\"# Release notes\\n\\n- The artifact tool publishes a versioned document.\\n\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_artifact_create", "name": "artifact", "arguments": "{\"command\":\"create\",\"name\":\"Release notes\",\"media_type\":\"text/markdown\",\"text\":\"# Release notes\\n\\n- The artifact tool publishes a versioned document.\\n\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 21, "outputTokens": 9 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "Published the release notes; the tool result names the artifact you can open." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "Published the release notes; the tool result names the artifact you can open." } },
+      { "type": "usage", "usage": { "inputTokens": 33, "outputTokens": 14 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

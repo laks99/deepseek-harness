@@ -36,6 +36,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
 | `@deepseek-ai/dsh-tool-subagent-report` | `report` | `ctx.subagents`, `ctx.systemPrompt`, `a live continuable in-process child Agent` | `tool/call`, `tool/result`, `a user-role message in the direct parent session` | - | Registered per continuable in-process child rather than globally, so this schema is visible only inside such a child and survives its global `toolFilter`. The same contribution installs the child-scoped `tool:report` prompt section, which this catalog does not render. The parent-facing `send_message` tool is installed independently. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
+| `@deepseek-ai/dsh-tool-artifact` | `artifact` | `ctx.tools`, `ctx.artifactStore`, `owning Agent session`, `ctx.webServer at call time for the served URL` | `tool/call`, `artifact/saved`, `tool/result` | - | The tool is not registered without `ctx.artifactStore`. Success returns one line naming the published version — a URL where a web server is mounted, the identifier where none is — never the document itself. `update` carries the stored name and media type over when the call omits them. |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
@@ -1678,6 +1679,59 @@ Read a background job. Stream jobs return only output since the previous read; f
 Source: [`packages/jobs/tool-jobs/src/index.ts`](../packages/jobs/tool-jobs/src/index.ts)
 
 The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`.
+
+<a id="deepseek-aidsh-tool-artifact"></a>
+
+## `@deepseek-ai/dsh-tool-artifact`
+
+### `artifact`
+
+Publish a self-contained document for the user to read: a full HTML page, a markdown document, or plain text. Use it for a deliverable the user will open and keep — a report, a summary, a standalone page — not for source files that belong in the working directory (write those with the filesystem tools) and not for a short answer that belongs in your reply. `create` publishes a new document and returns its identifier; `update` publishes the next version of an existing one, replacing the whole text (there are no partial edits — send the complete document every call). Send only self-contained text: the document is displayed with no network access, so inline every style and script and embed images as data URIs. Links, forms, and downloads inside the document do not work, so do not rely on them. A markdown document downloads instead of rendering in the browser; use text/html when the user should read the page directly. The result is one line naming the published version and where the user can open it.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "command": {
+      "type": "string",
+      "description": "create (publish a new document) | update (publish the next version of an existing one).",
+      "enum": [
+        "create",
+        "update"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "description": "Display name shown to the user. Required for create; on update it renames, and is otherwise carried over."
+    },
+    "artifact_id": {
+      "type": "string",
+      "description": "Identifier a previous call returned. Required for update; rejected for create."
+    },
+    "media_type": {
+      "type": "string",
+      "description": "Media type of `text`. Defaults to text/html on create; carried over on update.",
+      "enum": [
+        "text/html",
+        "text/markdown",
+        "text/plain"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "description": "The COMPLETE document. It replaces the previous version in full."
+    }
+  },
+  "required": [
+    "command",
+    "text"
+  ]
+}
+```
+
+Source: [`packages/artifact/tool-artifact/src/index.ts`](../packages/artifact/tool-artifact/src/index.ts)
+
+The tool is not registered without `ctx.artifactStore`. Success returns one line naming the published version — a URL where a web server is mounted, the identifier where none is — never the document itself. `update` carries the stored name and media type over when the call omits them.
 
 <a id="deepseek-aidsh-tool-todo"></a>
 

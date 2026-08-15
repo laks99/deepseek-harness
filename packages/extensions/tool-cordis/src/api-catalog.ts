@@ -348,6 +348,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'artifactStore',
+    summary: 'Abstract artifact storage service.',
+    description: 'Abstract artifact storage service. Subclass, implement save, read, and list, then load the subclass as a plugin — it registers as `ctx.artifactStore` (one implementation per context; loading a second throws, cordis\' standard duplicate-service behavior).\n\nSemantics every implementation must honor:\n\n- save persists the FULL `text` verbatim and publishes it atomically: a failed save leaves the previously published version readable and adds no partially visible one.\n- An identifier is minted by save; reusing one publishes the NEXT version of that artifact, and read is latest-wins. Reusing an identifier that names no stored artifact is refused, never treated as a creation.\n- read refuses an identifier that the implementation did not mint, rather than resolving it against storage.\n- list returns one record per artifact — its latest version — most recently updated first.',
+    methods: [
+      {
+        signature: 'abstract save(input: SaveArtifact): Promise<ArtifactRecord>',
+        description: 'Publish one artifact version and return its record.',
+        parameters: [{ name: 'input', description: 'display name, media type, complete text, and an existing identifier when versioning.' }],
+        returns: 'the published record; rejects on a refused request or a storage failure.',
+      },
+      {
+        signature: 'abstract read(artifactId: ArtifactId): Promise<StoredArtifact>',
+        description: 'Read one artifact\'s latest version, verified against its published record.',
+        parameters: [{ name: 'artifactId', description: 'identifier returned by a previous {@link save}.' }],
+        returns: 'the latest record and its complete text; rejects when the identifier is malformed, names no stored artifact, or the stored version fails verification.',
+      },
+      {
+        signature: 'abstract list(): Promise<ArtifactRecord[]>',
+        description: 'List every stored artifact\'s latest version.',
+        parameters: [],
+        returns: 'the records, most recently updated first; empty when nothing is stored.',
+      },
+    ],
+  },
+  {
     key: 'attachments',
     summary: 'Immutable binary attachment service.',
     description: 'Immutable binary attachment service. Implementations validate bytes before publishing a reference.',
@@ -2685,6 +2710,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
   },
   {
+    name: 'ArtifactId',
+    declaration: 'export type ArtifactId = Branded<\'ArtifactId\'>;',
+  },
+  {
+    name: 'ArtifactMediaType',
+    declaration: 'export type ArtifactMediaType = typeof ARTIFACT_MEDIA_TYPES[number];',
+  },
+  {
+    name: 'ArtifactRecord',
+    declaration: 'export interface ArtifactRecord {\n    artifactId: ArtifactId;\n    name: string;\n    mediaType: ArtifactMediaType;\n    bytes: number;\n    updatedAt: number;\n    version: number;\n}',
+  },
+  {
     name: 'AskUserQuestionAnswer',
     declaration: 'export interface AskUserQuestionAnswer {\n    answers: AskUserQuestionAnswerItem[];\n}',
   },
@@ -3014,7 +3051,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DownloadsApi',
-    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
+    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n    artifact(request: {\n        artifactId: ArtifactId;\n        version?: number;\n    }, signal: AbortSignal): Promise<Response>;\n}',
   },
   {
     name: 'DshEnvironment',
@@ -3713,6 +3750,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SandboxPolicyRequest {\n    session?: Session;\n    mode?: SandboxMode;\n}',
   },
   {
+    name: 'SaveArtifact',
+    declaration: 'export interface SaveArtifact {\n    name: string;\n    mediaType: ArtifactMediaType;\n    text: string;\n    artifactId?: ArtifactId;\n}',
+  },
+  {
     name: 'SaveImageAttachment',
     declaration: 'export interface SaveImageAttachment {\n    data: Uint8Array;\n    mediaType: ImageMediaType;\n    name?: string;\n}',
   },
@@ -4123,6 +4164,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StorageForms',
     declaration: 'export interface StorageForms {\n}',
+  },
+  {
+    name: 'StoredArtifact',
+    declaration: 'export interface StoredArtifact extends ArtifactRecord {\n    text: string;\n}',
   },
   {
     name: 'StoredImageAttachment',

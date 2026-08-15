@@ -106,6 +106,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The host commits accepted images before session events; provider adapters resolve authorized durable references into provider-native content.',
   },
   {
+    key: 'artifactStore',
+    pkg: 'artifact',
+    title: 'Durable artifact storage',
+    mode: 'seam',
+    implementations: ['artifact-local'],
+    consumers: ['tool-artifact', 'host-apiproxy'],
+    note: 'Keeps a named, versioned text deliverable under a stable identity; the seam owns identity, the media vocabulary, and the log event, while a backend owns where bytes live.',
+  },
+  {
     key: 'llm',
     pkg: 'llm',
     title: 'LLM adapter registry',

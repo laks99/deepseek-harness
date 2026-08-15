@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import type { ApiProxy, MuxFrame, HostFrame } from '../api/index.ts'
-import { sessionLogQuerySchema } from '../api/downloads.schema.ts'
+import { artifactRequestSchema, sessionLogQuerySchema } from '../api/downloads.schema.ts'
 import type { RequestPayload, ResponseValue, RpcMethodMap } from '../api/rpc-map.ts'
 import type { ClientRequest, RpcError, RpcRequest, RpcResponse, ServerRequest, ServerResponse } from '../api/rpc.ts'
 import { RpcId } from '../api/rpc.ts'
@@ -154,6 +154,22 @@ function methodFor(path: string): keyof RpcMethodMap | undefined {
  */
 const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
 
+/** Path prefix of the artifact route; one further segment names the artifact. */
+const ARTIFACT_PATH = '/api/artifact'
+
+/**
+ * Answer a download route: GET keeps the body, HEAD discards it while
+ * preserving the status and headers the GET would have carried.
+ * @param method - the request method, already narrowed to GET or HEAD.
+ * @param response - the response the download surface produced.
+ * @returns the response to answer with.
+ */
+async function bodyForMethod(method: string, response: Response): Promise<Response> {
+  if (method === 'GET') return response
+  await response.body?.cancel()
+  return new Response(null, { status: response.status, headers: response.headers })
+}
+
 /** Wrap a business error as a ServerResponse full form (rpcId backfilled; an unreadable rpcId uses the invalid-request sentinel). */
 function errorResponse(rpcId: RpcId, error: RpcError): Response {
   const body: ServerResponse = { type: 'server-response', rpcId, result: { ok: false, error } }
@@ -265,9 +281,34 @@ export function toFetchHandler(api: ApiProxy): { fetch: typeof fetch } {
           return new Response('missing or invalid sessionId query parameter', { status: 400 })
         }
         const response = await api.downloads.sessionLog(parsed.data, req.signal)
-        if (req.method === 'GET') return response
-        await response.body?.cancel()
-        return new Response(null, { status: response.status, headers: response.headers })
+        return bodyForMethod(req.method, response)
+      }
+      if (path.startsWith(`${ARTIFACT_PATH}/`) && (req.method === 'GET' || req.method === 'HEAD')) {
+        // One path segment names the artifact: a nested path is a different
+        // route this carrier does not serve, not a deeper artifact.
+        const segment = path.slice(ARTIFACT_PATH.length + 1)
+        if (segment.length === 0 || segment.includes('/')) {
+          return new Response('not found', { status: 404 })
+        }
+        let artifactId: string
+        try {
+          artifactId = decodeURIComponent(segment)
+        } catch {
+          // A malformed percent escape is the only reachable failure, and it
+          // is a bad request rather than a carrier crash.
+          return new Response('invalid artifact request', { status: 400 })
+        }
+        // The path segment names the artifact; a same-named query parameter is
+        // a client mistake, not an override.
+        const parsed = artifactRequestSchema.safeParse({
+          ...Object.fromEntries(url.searchParams),
+          artifactId,
+        })
+        if (!parsed.success) {
+          return new Response('invalid artifact request', { status: 400 })
+        }
+        const response = await api.downloads.artifact(parsed.data, req.signal)
+        return bodyForMethod(req.method, response)
       }
 
       if (req.method !== 'POST' || !path.startsWith('/api/')) {

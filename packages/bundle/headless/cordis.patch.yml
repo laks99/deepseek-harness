@@ -25,6 +25,17 @@
     - id: code-runtime
       name: '@deepseek-ai/dsh-code-runtime-worker-thread'
 
+    # Named, versioned text deliverables: the local backend
+    # (packages/artifact/artifact-local, owner-private files below DSH_HOME)
+    # under the model-facing tool (packages/artifact/tool-artifact). This mode
+    # mounts no HTTP server, so the tool reports each published version's
+    # identifier instead of a URL; the store's own defaults apply (4 MiB cap).
+    - id: artifact-local
+      name: '@deepseek-ai/dsh-artifact-local'
+
+    - id: tool-artifact
+      name: '@deepseek-ai/dsh-tool-artifact'
+
     - id: headless-startup
       name: '@deepseek-ai/dsh-headless/startup'
 

@@ -333,7 +333,7 @@ interface LogIntent {
 }
 ```
 
-可选，且在 `SurfaceEventType` 上由编译器拒绝。把事件标记为可忽略是关于重建的断言，而非关于重要性：读取方遇到未标记的未知类型时，必须拒绝该日志而不是跳过该事件，因此默认值的代价是一次过度拒绝，而错误的 `true` 的代价是一个被悄悄掏空的会话。`@deepseek-ai/dsh-approval-auto` 的 `approval/auto-review` 审计记录是首个设置它的生产者。
+只有非 surface 类型才接受它，而且在那里也是可选的：被追加的日志事件默认在读取时必需，除非它的生产者作了标记。surface 事件改为接受 `SurfaceIntent`，且根本无法被标记——这正是应有的不对称：会产生模型消息的事件，读取方永远不能安全跳过。`@deepseek-ai/dsh-approval-auto` 的 `approval/auto-review` 审计记录是首个设置它的生产者，`artifact/saved` 是第二个。
 
 ### `SessionSurface`：实时只读 surface 投影
 
