@@ -459,7 +459,7 @@ describe('GoalService mutations', () => {
     expect(ctx.goals.get(agent)).toBeUndefined()
     const change: GoalSnapshotChangeMeta = {
       kind: 'goal/change',
-      version: 1,
+      version: 2,
       operation: 'create',
       goal: {
         id: GoalId('goal-external'),
@@ -467,6 +467,7 @@ describe('GoalService mutations', () => {
         objective: 'observe external append',
         phase: 'active',
         maxGoalRounds: 4,
+        autoResume: false,
       },
       roundsStarted: 0,
       createdAt: 12,
@@ -486,7 +487,7 @@ describe('GoalService mutations', () => {
     expect(ctx.goals.get(agent)).toBeUndefined()
     const change: GoalSnapshotChangeMeta = {
       kind: 'goal/change',
-      version: 1,
+      version: 2,
       operation: 'create',
       goal: {
         id: GoalId('goal-valid-prefix'),
@@ -494,6 +495,7 @@ describe('GoalService mutations', () => {
         objective: 'valid prefix',
         phase: 'active',
         maxGoalRounds: 4,
+        autoResume: false,
       },
       roundsStarted: 0,
       createdAt: 12,
@@ -511,7 +513,7 @@ describe('goal replay validation', () => {
   function snapshotChange(overrides: Partial<GoalSnapshotChangeMeta> = {}): GoalSnapshotChangeMeta {
     return {
       kind: 'goal/change',
-      version: 1,
+      version: 2,
       operation: 'create',
       goal: {
         id: GoalId('goal-validation'),
@@ -519,6 +521,7 @@ describe('goal replay validation', () => {
         objective: 'validate',
         phase: 'active',
         maxGoalRounds: 2,
+        autoResume: false,
       },
       roundsStarted: 0,
       createdAt: 10,
@@ -555,6 +558,7 @@ describe('goal replay validation', () => {
           ? { blockedReason: { code: 'test-blocker', message: 'Blocked for replay validation.' } }
           : {},
         maxGoalRounds: current.goal.maxGoalRounds,
+        autoResume: current.goal.autoResume,
       },
       updatedAt: current.updatedAt + 1,
       ...overrides,
@@ -610,11 +614,11 @@ describe('goal replay validation', () => {
   })
 
   it('rejects unsupported versions, operations, and extra top-level fields', () => {
-    expect(() => decodeGoalChange({ ...snapshotChange(), version: 2 })).toThrow('unsupported goal change version')
+    expect(() => decodeGoalChange({ ...snapshotChange(), version: 3 })).toThrow('unsupported goal change version')
     expect(() => decodeGoalChange({ ...snapshotChange(), operation: 'explode' })).toThrow('operation is invalid')
     expect(() => decodeGoalChange({ ...snapshotChange(), extra: true })).toThrow('snapshot change must have exactly')
     expect(() => decodeGoalChange({
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: 'x', revision: 2 }, clearedAt: 1, extra: true,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: 'x', revision: 2 }, clearedAt: 1, extra: true,
     })).toThrow('clear change must have exactly')
   })
 
@@ -630,7 +634,7 @@ describe('goal replay validation', () => {
     const edit = mutation(base, 'edit', 'active')
     expect(() => foldGoal(oneChange(edit))).toThrow('requires a current goal')
     const clear: GoalChangeMeta = {
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 12,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 12,
     }
     expect(() => foldGoal(oneChange(clear))).toThrow('clear requires a current goal')
 
@@ -688,11 +692,11 @@ describe('goal replay validation', () => {
   it('rejects invalid clear continuity and goal id reuse', () => {
     const base = snapshotChange()
     const staleClear: GoalChangeMeta = {
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: base.goal.id, revision: 3 }, clearedAt: 11,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: base.goal.id, revision: 3 }, clearedAt: 11,
     }
     expect(() => foldPair(base, staleClear)).toThrow('advance the current goal')
     const earlyClear: GoalChangeMeta = {
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 9,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 9,
     }
     expect(() => foldPair(base, earlyClear)).toThrow('timestamp cannot precede')
 
@@ -723,7 +727,7 @@ describe('goal replay validation', () => {
     expect(() => foldGoal(nonAdjacentReuse.events)).toThrow('fresh active revision-one')
 
     const clear: GoalChangeMeta = {
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 11,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: base.goal.id, revision: 2 }, clearedAt: 11,
     }
     const clearedSession = Session.create(SessionId('reuse-clear'))
     appendChange(clearedSession, base)
@@ -767,13 +771,13 @@ describe('goal replay validation', () => {
     expect(() => decodeGoalChange({ ...base, createdAt: -1 })).toThrow('createdAt')
     expect(() => decodeGoalChange({ ...base, updatedAt: 9 })).toThrow('cannot precede')
     expect(() => decodeGoalChange({
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: null, clearedAt: 1,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: null, clearedAt: 1,
     })).toThrow('tombstone')
     expect(() => decodeGoalChange({
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: '', revision: 1 }, clearedAt: 1,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: '', revision: 1 }, clearedAt: 1,
     })).toThrow('non-empty')
     expect(() => decodeGoalChange({
-      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: 'x', revision: 0 }, clearedAt: 1,
+      kind: 'goal/change', version: 2, operation: 'clear', cleared: { id: 'x', revision: 0 }, clearedAt: 1,
     })).toThrow('positive safe integer')
   })
 
@@ -782,7 +786,7 @@ describe('goal replay validation', () => {
     const session = Session.create(SessionId('fold-clear'), oneChange(change))
     const clear: GoalChangeMeta = {
       kind: 'goal/change',
-      version: 1,
+      version: 2,
       operation: 'clear',
       cleared: { id: change.goal.id, revision: 2 },
       clearedAt: 20,
@@ -792,5 +796,121 @@ describe('goal replay validation', () => {
       roundsStarted: 0,
       lastRef: { id: change.goal.id, revision: 2 },
     })
+  })
+})
+
+describe('durable auto-resume opt-in', () => {
+  it('resolves an omitted create request to a durable disabled flag', async () => {
+    const { ctx, agent, session } = await harness()
+    const created = ctx.goals.create(agent, { objective: 'no standing authorization' })
+
+    expect(created.autoResume).toBe(false)
+    const change = decodeGoalChange(session.events.at(-1)?.data)
+    expect(change).toMatchObject({ operation: 'create', goal: { autoResume: false } })
+    expect(foldGoal(session.events).goal).toMatchObject({ autoResume: false })
+  })
+
+  it('persists a human opt-in and carries it through every later phase transition', async () => {
+    const { ctx, agent, session } = await harness()
+    const created = ctx.goals.create(agent, { objective: 'survive a restart', autoResume: true })
+    expect(created.autoResume).toBe(true)
+
+    const paused = ctx.goals.pause(agent, { id: created.id, revision: created.revision })
+    expect(paused.autoResume).toBe(true)
+    const resumed = ctx.goals.resume(agent, { id: paused.id, revision: paused.revision })
+    expect(resumed.autoResume).toBe(true)
+    const blocked = ctx.goals.block(agent, { id: resumed.id, revision: resumed.revision }, {
+      code: 'external-dependency',
+      message: 'waiting on an upstream release',
+    })
+    expect(blocked.autoResume).toBe(true)
+
+    expect(foldGoal(session.events).goal).toMatchObject({ autoResume: true, phase: 'blocked' })
+  })
+
+  it('edits the flag in both directions without changing phase', async () => {
+    const { ctx, agent, session } = await harness()
+    const created = ctx.goals.create(agent, { objective: 'toggle the opt-in' })
+
+    const armed = ctx.goals.edit(agent, { id: created.id, revision: created.revision }, { autoResume: true })
+    expect(armed).toMatchObject({ autoResume: true, phase: 'active', revision: 2 })
+    const revoked = ctx.goals.edit(agent, { id: armed.id, revision: armed.revision }, { autoResume: false })
+    expect(revoked).toMatchObject({ autoResume: false, phase: 'active', revision: 3 })
+    expect(foldGoal(session.events).goal).toMatchObject({ autoResume: false })
+  })
+
+  it('accepts an auto-resume-only edit as a complete replacement request', async () => {
+    const { ctx, agent } = await harness()
+    const created = ctx.goals.create(agent, { objective: 'only the flag' })
+
+    expect(() => ctx.goals.edit(agent, { id: created.id, revision: created.revision }, {}))
+      .toThrow(GoalError)
+    expect(ctx.goals.edit(agent, { id: created.id, revision: created.revision }, { autoResume: true }))
+      .toMatchObject({ autoResume: true, objective: 'only the flag' })
+  })
+
+  it('projects the durable flag without projecting process-local activation', async () => {
+    const { ctx, agent, session } = await harness()
+    ctx.goals.create(agent, { objective: 'projected opt-in', autoResume: true })
+    const event = session.events.at(-1)
+
+    expect(JSON.stringify(event)).toContain('"autoResume":true')
+    expect(JSON.stringify(event)).not.toContain('activation')
+  })
+})
+
+describe('auto-resume replay validation', () => {
+  it('rejects a snapshot whose auto-resume flag is missing or not a boolean', () => {
+    const base = {
+      kind: 'goal/change',
+      version: 2,
+      operation: 'create',
+      roundsStarted: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const goal = { id: 'goal-x', revision: 1, objective: 'x', phase: 'active', maxGoalRounds: 3 }
+
+    expect(() => decodeGoalChange({ ...base, goal })).toThrow(/autoResume/)
+    expect(() => decodeGoalChange({ ...base, goal: { ...goal, autoResume: 'yes' } }))
+      .toThrow(/goal.autoResume must be a boolean/)
+  })
+
+  it('refuses a goal change written by an earlier payload version', () => {
+    expect(() => decodeGoalChange({
+      kind: 'goal/change',
+      version: 1,
+      operation: 'clear',
+      cleared: { id: 'goal-x', revision: 2 },
+      clearedAt: 3,
+    })).toThrow(/unsupported goal change version 1/)
+  })
+
+  it('lets only an edit replace the durable auto-resume flag', async () => {
+    const { ctx, agent, session } = await harness()
+    const created = ctx.goals.create(agent, { objective: 'pinned by replay', autoResume: true })
+    const forged: GoalSnapshotChangeMeta = {
+      kind: 'goal/change',
+      version: 2,
+      operation: 'pause',
+      goal: {
+        id: created.id,
+        revision: created.revision + 1,
+        objective: created.objective,
+        phase: 'paused',
+        maxGoalRounds: created.maxGoalRounds,
+        autoResume: false,
+      },
+      roundsStarted: 0,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+    }
+
+    expect(() => foldGoal([...session.events, {
+      type: 'goal/change',
+      seq: session.events.length,
+      time: created.updatedAt,
+      data: forged as unknown as GoalChangeMeta,
+    }])).toThrow(/goal pause cannot change objective, maxGoalRounds, or autoResume/)
   })
 })

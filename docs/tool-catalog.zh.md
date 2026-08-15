@@ -964,6 +964,10 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     "max_goal_rounds": {
       "type": "number",
       "description": "Optional positive safe-integer limit on automatic continuation rounds."
+    },
+    "auto_resume": {
+      "type": "boolean",
+      "description": "Keep continuing this goal automatically after the session is resumed, without asking the human again. Set it only when the human asked for work that must survive restarts; a forked session never continues automatically. Defaults to false."
     }
   },
   "required": [
@@ -1021,6 +1025,15 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     "max_goal_rounds": {
       "type": "number",
       "description": "Replacement cap; valid only with action edit."
+    },
+    "auto_resume": {
+      "type": "string",
+      "description": "Replacement automatic-continuation-after-resume setting; valid only with action edit. 'on' keeps the goal running across session resumes without asking the human again, 'off' requires a human resume, and the empty string leaves the current setting unchanged.",
+      "enum": [
+        "",
+        "on",
+        "off"
+      ]
     },
     "blocked_reason": {
       "type": "string",

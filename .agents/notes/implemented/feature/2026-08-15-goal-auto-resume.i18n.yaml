@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-15-goal-auto-resume.md
+2026-08-15-goal-auto-resume.md: d40ae550aecbe924c3cd79617ddc71d9724eb5dd
+2026-08-15-goal-auto-resume.zh.md: 8125587f397fdba1c3c23d908b680415282b2b15

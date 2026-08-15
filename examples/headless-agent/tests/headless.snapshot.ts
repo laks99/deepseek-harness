@@ -16,6 +16,15 @@ import {
   type NormalizeContext,
 } from '@deepseek-ai/dsh-acp-snapshot'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { Context } from '@deepseek-ai/cordis'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { GOAL_CHANGE_VERSION, GoalId } from '@deepseek-ai/dsh-goal'
+import type { GoalSnapshot } from '@deepseek-ai/dsh-goal'
+import { renderGoalRoundPrompt } from '@deepseek-ai/dsh-goal-round-driver'
+import { GOAL_AUTO_RESUME_SESSION } from './fixtures/goal-auto-resume/resume-goal-agent.ts'
 import { workspaceMemoryDir, writeMemoryFile } from '@deepseek-ai/dsh-memory-local'
 import {
   decompressZstdFrame,
@@ -34,6 +43,11 @@ const ptyStreamExpected = join(ptyScenarioDir, 'stream-json.expected.jsonl')
 const ptyConfigPath = fileURLToPath(new URL('../pty.cordis.snapshot.yml', import.meta.url))
 const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
+const goalAutoResumeScenarioDir = join(snapshotsDir, 'goal-auto-resume')
+const goalAutoResumeConfigPath = fileURLToPath(new URL(
+  './fixtures/goal-auto-resume/cordis.yml',
+  import.meta.url,
+))
 const artifactScenarioDir = join(snapshotsDir, 'artifact-tool')
 const artifactConfigPath = fileURLToPath(new URL('../artifact.cordis.snapshot.yml', import.meta.url))
 const memoryScenarioDir = join(snapshotsDir, 'memory-tool')
@@ -200,6 +214,72 @@ function normalizeGoalTimestamps(value: unknown): unknown {
 }
 
 /** Normalize the stream's durable goal timestamps after the shared scrubbers. */
+/**
+ * Persist one session whose auto-resuming goal already spent its first round,
+ * so the booted app resumes into exactly one remaining round of capacity.
+ * @param cwd - the run's isolated working directory.
+ * @returns after the seeded log is on disk.
+ */
+async function seedAutoResumeSession(cwd: string): Promise<void> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(JsonlSessionPersistence, { root: join(cwd, '.sessions'), compression: 'none' })
+  try {
+    const goal: GoalSnapshot = {
+      id: GoalId('goal-auto-resume-seed'),
+      revision: 1,
+      objective: 'Prove an auto-resuming goal continues after a restart',
+      phase: 'active',
+      maxGoalRounds: 2,
+      autoResume: true,
+    }
+    const events: SessionEvent[] = [
+      {
+        type: 'goal/change',
+        seq: 0,
+        time: 10,
+        data: {
+          kind: 'goal/change',
+          version: GOAL_CHANGE_VERSION,
+          operation: 'create',
+          goal,
+          roundsStarted: 0,
+          createdAt: 10,
+          updatedAt: 10,
+        },
+      },
+      { type: 'turn/start', seq: 1, time: 11, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: 2,
+        time: 12,
+        data: createUserMessage({
+          content: renderGoalRoundPrompt({
+            ...goal,
+            roundsStarted: 0,
+            createdAt: 10,
+            updatedAt: 10,
+            activation: 'armed',
+          }, 1),
+          source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 },
+        }),
+        surfaceOp: 'append',
+      },
+      { type: 'turn/end', seq: 3, time: 13, data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+    await ctx.sessionPersistence.create({
+      version: SESSION_FORMAT_VERSION,
+      id: GOAL_AUTO_RESUME_SESSION,
+      createdAt: 1,
+      cwd,
+      delegationDepth: 0,
+    })
+    await ctx.sessionPersistence.append(GOAL_AUTO_RESUME_SESSION, events)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+}
+
 function normalizeGoalStream(rawStdout: string, cwd: string): string {
   return parseJsonl(normalizeHeadlessStream(rawStdout, cwd))
     .map(record => JSON.stringify(normalizeGoalTimestamps(record)))
@@ -758,6 +838,45 @@ describe('headless stream-json snapshots', () => {
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(advancedStreamExpected, normalized)
     expect(normalized).toBe(await readFile(advancedStreamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('continues an auto-resuming goal after the process restarts', async () => {
+    const streamExpected = join(goalAutoResumeScenarioDir, 'stream-json.expected.jsonl')
+    const sessionExpected = join(goalAutoResumeScenarioDir, 'session.expected.jsonl')
+    let runCwd = ''
+    let sessionLog = ''
+    const result = await runLoaderSmoke({
+      label: 'goal auto-resume headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-goal-auto-resume-',
+      binScript,
+      libBinScript: binScript,
+      configPath: goalAutoResumeConfigPath,
+      binArgs: [goalAutoResumeConfigPath, 'Stand by while the goal finishes itself.'],
+      tsconfigPath,
+      prepare: async (cwd) => {
+        runCwd = cwd
+        await seedAutoResumeSession(cwd)
+      },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        sessionLog = logs[0]?.content ?? ''
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const context: NormalizeContext = { sessionIds: [GOAL_AUTO_RESUME_SESSION], cwd: runCwd }
+    const session = parseJsonl(scrubRequestHeaders(normalizeSessionLog(sessionLog, context)))
+      .map(record => JSON.stringify(normalizeGoalTimestamps(record)))
+      .join('\n') + '\n'
+    const normalized = normalizeGoalStream(result.stdout, runCwd)
+    if (refreshing) {
+      await mkdir(goalAutoResumeScenarioDir, { recursive: true })
+      await writeFile(streamExpected, normalized)
+      await writeFile(sessionExpected, session)
+    }
+    expect(session).toBe(await readFile(sessionExpected, 'utf8'))
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('replays persisted goal tools through the one-shot app', async () => {

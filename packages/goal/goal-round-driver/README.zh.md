@@ -15,9 +15,11 @@
 
 - id: goal-round-driver
   name: '@deepseek-ai/dsh-goal-round-driver'
+  config:
+    allowAutoResume: true
 ```
 
-该插件没有可调配置。`maxGoalRounds` 属于目标定义，面向模型的阻塞阈值则属于 [`dsh-tool-goal`](../tool-goal/README.md)；在驱动器中重复任一数值都可能产生分歧策略。
+`allowAutoResume` 是[会话恢复后自动续行](#auto-resume)的部署总开关；设为 `false` 会恢复始终停用续行的姿态。`maxGoalRounds` 属于目标定义，面向模型的阻塞阈值则属于 [`dsh-tool-goal`](../tool-goal/README.md)；在驱动器中重复任一数值都可能产生分歧策略。
 
 ## Round 约定
 
@@ -36,6 +38,14 @@
 `goal/changed` 会产生持久性义务。排队工作前，驱动器会等待 `ctx.sessions.flush()`，并在等待后重新检查 goal revision 与竞争输入。通过 `agent/error` 到达的 flush 失败会停用续行，避免另一 Round 启动。
 
 此插件加载到现有 agent 上时绝不会继承续行启用状态。`GoalService.disarm()` 会移除进程本地权限，而不改变持久 phase、revision 或历史；之后由用户明确授权的 resume 会记录重新启用续行。会话 resume 和 fork 后，goal 领域通过 `agent/session-start` 处理应用相同规则。
+
+<a id="auto-resume"></a>
+
+## 会话恢复后自动续行
+
+被人类标记 `autoResume` 的目标带有在进程重启后继续工作的长期授权。source 为 `resume` 的 `agent/session-start` 恰好开启一次重新启用机会，并在下一次 idle 驱动轮次中兑现，使包括 goal 领域自身停用续行在内的所有 session-start 监听器都已完成。只有当 `allowAutoResume` 打开、持久目标 phase 为 active 且设置了 `autoResume` 并仍有剩余容量、会话头部不含 `parentSession` 时，驱动器才会重新启用续行。重新启用会提交一次普通的 `resume` 变更，因此这次重新激活可以像人类 resume 一样从日志重建，Round 上限也从持久的 `roundsStarted` 继续计数，而不是重新开始。
+
+这一种情形之外的一切都保持停用续行，需要人类介入。phase 为 paused、blocked 或 complete 的目标绝不会重新启用续行，因为它们的持久 phase 已经记录了人类尚未复审的决定。即使设置了该标志，fork 出的谱系也绝不重新启用续行：fork 会继承目标及其已准入 Round，因此两条谱系在同一 Round 预算下继续同一目标会重复工作。source 为 `startup`、`clear` 与 `compact` 的 session-start 完全不开启机会。驱动器绝不自行设置 `autoResume`；只有经由 [`dsh-tool-goal`](../tool-goal/README.md) 或 `/goal` 的人类背书 create 或 edit 才能设置。
 
 取消会移除 inbox 中待处理的工作，或留下 agent 范围的 aborted 状态。在下一次 idle 检查点，驱动器会暂停存在已预留或已准入尝试的 goal，避免取消后自动重启；与 goal 尝试无关的取消只会撤销进程本地续行权限。如果 pause 变更失败，驱动器会回退到停用续行。插件 teardown 会关闭准入，停用所有活跃 goal 的续行，以 `parent` cause 取消正在进行的工作，并在事件防护仍生效的情况下等待驱动器和 agent 完全停稳。
 
@@ -62,3 +72,4 @@
 - **已接受队列的卸载竞态**：Cordis 插件卸载是异步的。已经被 agent inbox 接受的 goal 提示词可以在卸载开始前启动并消耗其 Round；teardown 随后会取消请求、停用 goal 的续行并等待完全停稳。不会再启动后续 Round。
 - **只有 Round 上限，不是资源预算**：token、货币、时间与提供方配额策略保持独立。对应的会话事件不会归属于 goal 消息，也不会映射为 goal 阻塞代码。
 - **异常情况不自动重试**：暂时性的提供方与持久化失败需要之后由用户授权 resume，而不会采用隐式重试策略。
+- **自动续行只覆盖 resume**：source 为 `compact` 或 `clear` 的 session-start 与今天一样停用 `autoResume` 目标的续行；压缩边界是否应保留自动续行是一个待解问题，归属于 compaction seam。

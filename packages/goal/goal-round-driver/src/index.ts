@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -17,6 +18,21 @@ export { renderGoalRoundPrompt } from './prompt.ts'
 
 export const name = 'goal-round-driver'
 export const inject = ['agents', 'goals', 'sessions']
+
+/** Deployment policy for continuation that no human authorized in this process. */
+export interface Config {
+  /**
+   * Whether a resumed session may re-arm a goal the human flagged `autoResume`.
+   * `false` restores the always-disarmed posture: every lifecycle edge then
+   * requires an explicit human-authorized resume.
+   */
+  allowAutoResume?: boolean
+}
+
+/** Schemastery config for the continuation driver. */
+export const Config: z<Config> = z.object({
+  allowAutoResume: z.boolean().default(true),
+})
 
 /** Identity reserved before a goal continuation enters the agent inbox. */
 interface RoundIdentity {
@@ -40,6 +56,8 @@ interface DriverState {
   attempt: RoundAttempt | undefined
   competingQueued: boolean
   needsCheckpoint: boolean
+  /** One unspent re-arm opportunity opened by a resume session-start edge. */
+  autoResumePending: boolean
   requested: boolean
   run: Promise<void> | undefined
   stopping: boolean
@@ -72,8 +90,13 @@ function renderThrown(value: unknown): string {
   return value instanceof Error ? value.message : String(value)
 }
 
-/** Install automatic same-session continuation and its race fences. */
-export function apply(ctx: Context): void {
+/**
+ * Install automatic same-session continuation and its race fences.
+ * @param ctx - Cordis context carrying the agent, goal, and session services.
+ * @param config - deployment policy for auto-resuming goals.
+ */
+export function apply(ctx: Context, config: Config = {}): void {
+  const allowAutoResume = config.allowAutoResume ?? true
   const states = new Map<Agent, DriverState>()
 
   /** Create state for an exact currently live agent. */
@@ -85,6 +108,7 @@ export function apply(ctx: Context): void {
       attempt: undefined,
       competingQueued: false,
       needsCheckpoint: false,
+      autoResumePending: false,
       requested: false,
       run: undefined,
       stopping: false,
@@ -111,6 +135,26 @@ export function apply(ctx: Context): void {
   /** Recheck every condition that an awaited checkpoint may have changed. */
   function readyAfterCheckpoint(state: DriverState): boolean {
     return readyToDrive(state) && !state.needsCheckpoint
+  }
+
+  /**
+   * Spend the resume edge's single re-arm opportunity. Standing authority is
+   * the human's durable `autoResume` opt-in on an active goal with capacity;
+   * a forked lineage never inherits it, because two lineages continuing one
+   * objective duplicate work. Re-arming commits a durable `resume` mutation,
+   * so the reactivation is reconstructable from the log like a human resume.
+   */
+  function reArm(state: DriverState, goal: GoalView): boolean {
+    if (!allowAutoResume || !goal.autoResume || goal.phase !== 'active'
+      || goal.activation === 'armed' || goal.roundsStarted >= goal.maxGoalRounds
+      || state.agent.session.header.parentSession !== undefined) return false
+    try {
+      ctx.goals.resume(state.agent, goalRef(goal))
+      return true
+    } catch (error: unknown) {
+      ctx.logger.warn(`goal-round-driver: could not auto-resume agent "${state.agent.id}": ${renderThrown(error)}`)
+      return false
+    }
   }
 
   /** Remove automatic authority while preserving the durable phase. */
@@ -162,7 +206,14 @@ export function apply(ctx: Context): void {
     }
 
     const goal = currentGoal(state)
-    if (goal === undefined || goal.phase !== 'active' || goal.activation !== 'armed') return
+    if (goal === undefined) return
+    if (state.autoResumePending) {
+      state.autoResumePending = false
+      // A successful re-arm publishes `goal/changed`, which requests the next
+      // pass; that pass observes the armed goal and reserves its round.
+      if (reArm(state, goal)) return
+    }
+    if (goal.phase !== 'active' || goal.activation !== 'armed') return
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'round-limit',
@@ -250,11 +301,16 @@ export function apply(ctx: Context): void {
 
     ctx.on('agent/created', ({ agent }) => { stateFor(agent) })
     ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
-    ctx.on('agent/session-start', ({ agent }) => {
+    ctx.on('agent/session-start', ({ agent, source }) => {
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      if (source !== 'resume') return
+      // The goal domain disarms on this same edge, so the decision is deferred
+      // to the next drive pass, where every session-start listener has settled.
+      state.autoResumePending = true
+      requestDrive(state)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)

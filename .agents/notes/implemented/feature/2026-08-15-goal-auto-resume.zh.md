@@ -1,0 +1,66 @@
+# Agent Note: 可选启用的自动续行目标
+
+Status: implemented
+
+[English](2026-08-15-goal-auto-resume.md) | 中文
+
+## 问题
+
+目标能以持久状态跨越重启，却无法以工作跨越重启。[goal 领域](2026-07-19-persisted-same-session-goal-domain.md)在每次 `agent/session-start` 时都会停用进程本地续行，因此长周期目标会在进程结束的瞬间停止，并一直停止到人类输入 resume 为止。这条规则的存在是为了避免有人只是打开会话就让系统悄悄消耗资源，它作为默认值是正确的。它同样也是目标无法熬过一次通宵重启、一次崩溃或一次计划内重新部署的原因——而这些恰恰是目标要覆盖的时间跨度。
+
+缺口在授权，而不在机制：驱动器已经能正确地继续一个已启用续行的目标。问题是没有任何持久记录表明人类希望续行本身跨越重启，于是恢复会话时无从区分“人类要求了一项长期作业”和“人类打开了一个旧会话”。反过来，直接持久化续行启用状态又会在另一个方向抹掉这一区分，因为重启将重新获得人类从未再次授予的权限。
+
+## 决策
+
+`GoalSnapshot` 新增必填的持久字段 `autoResume: boolean`，`dsh-goal-round-driver` 新增部署开关 `allowAutoResume`。该标志记录人类的长期授权；驱动器在每个 resume 边界判断一次该授权是否适用。
+
+### 持久标志
+
+`autoResume` 属于每一份 `goal/change` 快照，因此它像目标文本和 Round 上限一样参与回放、fork 与投影。`CreateGoalRequest.autoResume` 与 `EditGoalRequest.autoResume` 是可选输入；`create()` 在解析 `maxGoalRounds` 的同一个显式步骤中把省略值解析为 `false`。只有 `edit` 允许替换它——`requireSameDefinition` 会在 pause、resume、complete 与 block 中固定该字段，因此任何 phase 转换都无法悄悄授予或撤销长期授权。两条变更路径本来就要求运行时根轮次中的 `{kind:'user'}` 宿主背书，因此该选择直接继承既有授权规则，而不引入新的规则。
+
+新增必填字段改变了载荷格式，因此 `GOAL_CHANGE_VERSION` 提升到 `2`，回放以具名错误拒绝版本 `1`，而不是折叠一份不完整的快照。`goal` 投影的 `stateVersion` 提升到 `5`，以丢弃按旧值构建的持久缓存。
+
+`GoalService` 自身绝不读取该标志。它只负责保存与保护，并且仍然在每次 session-start 时停用续行；授权问题属于愿意消耗 Round 的一方。
+
+### 驱动器决策
+
+source 为 resume 的 `agent/session-start` 会设置一次待兑现的 `autoResumePending` 位，并请求一次驱动轮次。判断放在该轮次而不是监听器中，因为 goal 领域在同一边界停用续行，而两个独立加载的插件之间的监听器顺序不值得当作约定依赖；在 idle 时所有 session-start 监听器都已完成。
+
+重新启用续行需要同时满足：`allowAutoResume` 打开、持久 phase 为 `active`、`autoResume` 已设置、仍有剩余 Round 容量、会话头部不含 `parentSession`。随后驱动器调用 `ctx.goals.resume()`——与人类 resume 相同的动词——因此这次重新激活是一次普通的持久变更，日志能准确显示自动续行何时恢复。Round 计数不需要特例：`roundsStarted` 本就从已准入的 goal 来源 `user/message` 事件折叠而来，因此恢复后的生命周期继续朝同一上限计数。
+
+被排除的情形排除的是授权，而不是能力。`paused`、`blocked` 与 `complete` 记录了人类尚未复审的决定。fork 会继承目标及其已准入 Round，因此两条谱系在同一 Round 预算下继续会重复工作——头部检查同时覆盖刚 fork 出的会话和之后对 fork 会话的任何一次恢复。source 为 `startup`、`clear` 与 `compact` 的边界完全不开启机会。
+
+### 模型与人类接口
+
+`create_goal` 新增布尔参数 `auto_resume`；`update_goal` 新增枚举 `'' | 'on' | 'off'` 形式的 `auto_resume`，且只在 `edit` 时有效。两种写法的差异是有意的。`create_goal` 没有“保持不变”状态，因此布尔值读起来自然，其严格 schema 的 `false` 填充值恰好表示“关闭”。`update_goal edit` 属于部分替换，其中 `false` 填充值与有意撤销无法区分，会悄然丢弃人类的长期授权——这与现有参数把 `''` 和 `0` 视为省略是同一个原因。`get_goal` 会报告 `autoResume`，共享策略段落说明只有用户直接请求才能设置它，且 fork 出的会话绝不自动继续。
+
+`/goal auto-resume on|off` 是人类路径，每次渲染的状态都会带一行 `Auto-resume:`。任何以 `auto-resume` 开头的输入都是设置，因此写错的设置会报错，而不会变成新目标。
+
+## 测试
+
+goal 领域固定了默认值解析、经由 create 与 edit 的往返、跨所有 phase 转换的保留、由回放强制的“仅 edit 可替换”、解码器对缺失或非布尔值的拒绝，以及对版本 `1` 的拒绝。驱动器的测试矩阵通过基于 `dsh-session-persistence-jsonl` 的真实双生命周期序列运行：一个上下文创建并驱动目标、持久化后销毁；一个全新上下文恢复该会话，并且必须在设置标志时重新启用续行、未设置时保持停用、在 fork 谱系上保持停用、在 `allowAutoResume: false` 下保持停用、消耗剩余上限而不是重置上限，并且绝不从 `paused`、`blocked` 或 `complete` 重新启用。工具测试固定了往返、填充值语义、`edit` 之外的拒绝，以及在缺少人类背书时对创建选择和 `edit` 选择的拒绝。
+
+组装证据是 `packages/goal/goal/tests/goal.e2e.ts` 中三个无密钥场景，每个都在一份预先持久化的会话上启动真实应用 bin 与 Loader：设置了标志的目标在没有人类 resume 的情况下继续并耗尽上限、未设置标志的目标保持停用、部署总开关强制停用。ACP goal 快照与所有固定的工具 schema 期望值都已按新载荷字段与工具参数刷新。
+
+## 备选方案
+
+- **直接持久化续行启用状态**：因原领域拒绝它的同一理由而拒绝——续行启用状态回答的是“此进程现在能否继续”，重启不得悄悄重新获得它。`autoResume` 回答的是另一个问题：人类是否预先授权再次询问；驱动器仍必须显式授予续行启用状态。
+- **让驱动器在恢复时自行启用任何 active 目标**：拒绝，因为这会把人类彻底移出决策，并让每一次重开会话都变成一次资源承诺。
+- **fork 谱系也重新启用续行**：拒绝，因为 fork 与父会话共享目标、revision 与 Round 预算；两条谱系继续同一目标会重复工作，并在无人负责的情况下重复消耗同一份上限。
+- **在 `compact` 与 `clear` 边界也重新启用续行**：暂缓，而非拒绝。压缩很可能应当保留自动续行，但那是 compaction seam 的问题，有其自身的失效模式，在此扩大触发条件等于未经测试就发布。
+- **`update_goal` 使用布尔 `auto_resume`**：拒绝，因为严格 schema 的填充值使 `false` 不可读，编辑目标文本的模型会悄然撤销长期授权。
+- **保持 `GOAL_CHANGE_VERSION` 为 `1`，把缺失的字段读作 `false`**：拒绝，因为在回放边界上静默取默认值会掩盖被截断或来源不明的记录，而预发布姿态倾向于拒绝旧的磁盘格式，而不是保留兼容路径。
+
+## 结果
+
+- 人类可以一次性承诺一个长周期目标，目标本身跨越重启而无需每次重新授权。
+- 授权链路在日志中保持清晰：一次自动续行就是一次 `resume` 变更，形态与人类操作完全相同，并可按位置归因到产生它的 session-start 边界。
+- 绝不允许无人值守继续的部署设置 `allowAutoResume: false`，行为与今天完全一致。
+- 本次改动之前写入的会话不再可回放；预发布姿态接受这一点，且失败表现为具名的版本错误，而不是部分解码的目标。
+- fork 按设计保持惰性，因此拆分一个自动续行目标是一次代价可见的有意行为：fork 需要人类 resume。
+
+## 已知限制与暂缓事项
+
+- Typert 的 `goal.create` 与 `goal.edit` 远程负载仍只携带目标与 Round 上限，因此 Web 客户端无法设置 `autoResume`；投影携带该字段供展示，goal 组件未改动。
+- source 为 `compact` 或 `clear` 的 session-start 仍会停用自动续行目标，因此长到需要压缩的目标在该边界需要人类 resume。
+- 除 `maxGoalRounds` 外没有其他机制约束自动续行；token、货币与挂钟时间预算仍是各自独立的问题。

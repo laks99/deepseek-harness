@@ -18,7 +18,7 @@ interface GoalRef {
 }
 ```
 
-The durable phase answers what happened to the objective. Process-local activation separately answers whether a continuation consumer may start another round.
+The durable phase answers what happened to the objective. Process-local activation separately answers whether a continuation consumer may start another round, and the durable `autoResume` flag answers whether the human pre-authorized re-arming after a session resume. Only `edit` may replace `autoResume`; every other transition preserves it, and acting on it is a consumer decision ([`dsh-goal-round-driver`](../../packages/goal/goal-round-driver/README.md#auto-resume)).
 
 ```ts type-equiv
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -52,6 +52,12 @@ interface GoalSnapshot extends GoalRef {
   readonly blockedReason?: GoalBlockReason
   /** Total admitted goal-round cap. */
   readonly maxGoalRounds: number
+  /**
+   * Standing human authorization for a continuation consumer to re-arm this
+   * goal after a session resume. Only a human-attested create or edit sets it;
+   * it never implies authority on a forked lineage.
+   */
+  readonly autoResume: boolean
 }
 ```
 
@@ -71,13 +77,13 @@ interface GoalView extends GoalSnapshot {
 
 ## Durable changes
 
-Every mutation is a durable `goal/change` session event whose payload is either a complete post-mutation snapshot or a clear tombstone. The strict fold and persisted projection derive lifecycle state only from these events; inbox mutations do not affect goal state.
+Every mutation is a durable `goal/change` session event whose payload is either a complete post-mutation snapshot or a clear tombstone. The strict fold and persisted projection derive lifecycle state only from these events; inbox mutations do not affect goal state. `version` is the payload version, `2` since `autoResume` joined the snapshot; replay refuses version `1`.
 
 ```ts type-equiv
 /** Full-snapshot goal mutation committed by a durable `goal/change` event. */
 interface GoalSnapshotChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: Exclude<GoalOperation, 'clear'>
   readonly goal: GoalSnapshot
   readonly roundsStarted: number
@@ -90,7 +96,7 @@ interface GoalSnapshotChangeMeta {
 /** Tombstone retained when the current goal is cleared. */
 interface GoalClearChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: 'clear'
   readonly cleared: GoalRef
   readonly clearedAt: number
@@ -119,6 +125,8 @@ Creation separates caller omission from the deployment choice, which `create()` 
 interface CreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
+  /** Standing human authorization to continue after a session resume; omitted means no. */
+  readonly autoResume?: boolean
 }
 ```
 
@@ -127,6 +135,7 @@ interface CreateGoalRequest {
 interface EditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
+  readonly autoResume?: boolean
 }
 ```
 
@@ -180,13 +189,14 @@ disarm(agent: Agent): GoalView | undefined
  * Create and arm a goal. A completed goal may be replaced; every other
  * current phase must be cleared or resumed instead.
  * @param agent - owning live agent.
- * @param request - objective and optional round cap.
+ * @param request - objective, optional round cap, and optional auto-resume opt-in.
  * @returns the created live view.
  */
 create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
- * Edit objective and/or round cap without changing phase.
+ * Edit objective, round cap, and/or the auto-resume opt-in without changing
+ * phase. This is the only operation permitted to replace `autoResume`.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @param request - at least one replacement field.
@@ -247,7 +257,7 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
 
 Types: [Agent](core.md)
 
-Source: [`packages/goal/goal/src/index.ts:183`](../../packages/goal/goal/src/index.ts)
+Source: [`packages/goal/goal/src/index.ts:186`](../../packages/goal/goal/src/index.ts)
 
 <a id="goal-events"></a>
 

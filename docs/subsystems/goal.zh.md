@@ -18,7 +18,7 @@ interface GoalRef {
 }
 ```
 
-持久阶段回答目标发生了什么。进程本地激活状态则另行回答续跑消费方能否开始另一个 Round。
+持久阶段回答目标发生了什么。进程本地激活状态则另行回答续跑消费方能否开始另一个 Round，持久的 `autoResume` 标志则回答人类是否已预先授权在会话恢复后重新启用续跑。只有 `edit` 能替换 `autoResume`；其他所有转换都会保留它，是否据此行动由消费方决定（[`dsh-goal-round-driver`](../../packages/goal/goal-round-driver/README.md#auto-resume)）。
 
 ```ts type-equiv
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -52,6 +52,12 @@ interface GoalSnapshot extends GoalRef {
   readonly blockedReason?: GoalBlockReason
   /** Total admitted goal-round cap. */
   readonly maxGoalRounds: number
+  /**
+   * Standing human authorization for a continuation consumer to re-arm this
+   * goal after a session resume. Only a human-attested create or edit sets it;
+   * it never implies authority on a forked lineage.
+   */
+  readonly autoResume: boolean
 }
 ```
 
@@ -71,13 +77,13 @@ interface GoalView extends GoalSnapshot {
 
 ## 持久变更
 
-每次变更都是持久的 `goal/change` 会话事件，其载荷要么是变更后的完整快照，要么是清除墓碑。严格折叠与持久投影只从这些事件派生生命周期状态；inbox 变更不会影响 goal 状态。
+每次变更都是持久的 `goal/change` 会话事件，其载荷要么是变更后的完整快照，要么是清除墓碑。严格折叠与持久投影只从这些事件派生生命周期状态；inbox 变更不会影响 goal 状态。`version` 是载荷版本，自 `autoResume` 加入快照后为 `2`；回放拒绝版本 `1`。
 
 ```ts type-equiv
 /** Full-snapshot goal mutation committed by a durable `goal/change` event. */
 interface GoalSnapshotChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: Exclude<GoalOperation, 'clear'>
   readonly goal: GoalSnapshot
   readonly roundsStarted: number
@@ -90,7 +96,7 @@ interface GoalSnapshotChangeMeta {
 /** Tombstone retained when the current goal is cleared. */
 interface GoalClearChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: 'clear'
   readonly cleared: GoalRef
   readonly clearedAt: number
@@ -119,6 +125,8 @@ interface GoalMessageSource {
 interface CreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
+  /** Standing human authorization to continue after a session resume; omitted means no. */
+  readonly autoResume?: boolean
 }
 ```
 
@@ -127,6 +135,7 @@ interface CreateGoalRequest {
 interface EditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
+  readonly autoResume?: boolean
 }
 ```
 
@@ -180,13 +189,14 @@ disarm(agent: Agent): GoalView | undefined
  * Create and arm a goal. A completed goal may be replaced; every other
  * current phase must be cleared or resumed instead.
  * @param agent - owning live agent.
- * @param request - objective and optional round cap.
+ * @param request - objective, optional round cap, and optional auto-resume opt-in.
  * @returns the created live view.
  */
 create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
- * Edit objective and/or round cap without changing phase.
+ * Edit objective, round cap, and/or the auto-resume opt-in without changing
+ * phase. This is the only operation permitted to replace `autoResume`.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @param request - at least one replacement field.
@@ -247,7 +257,7 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
 
 Types: [Agent](core.md)
 
-Source: [`packages/goal/goal/src/index.ts:183`](../../packages/goal/goal/src/index.ts)
+Source: [`packages/goal/goal/src/index.ts:186`](../../packages/goal/goal/src/index.ts)
 
 <a id="goal-events"></a>
 

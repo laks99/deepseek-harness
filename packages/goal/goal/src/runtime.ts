@@ -4,8 +4,11 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { GoalId as GoalIdType } from './types.ts'
 import type { GoalErrorCode } from './domain.ts'
 
-/** Version of the goal change embedded in a round-zero message source. */
-export const GOAL_CHANGE_VERSION = 1
+/**
+ * Payload version of the durable `goal/change` event. Version 2 added the
+ * required `autoResume` field to every snapshot; replay refuses version 1.
+ */
+export const GOAL_CHANGE_VERSION = 2
 
 /**
  * Brand a string as a goal id.

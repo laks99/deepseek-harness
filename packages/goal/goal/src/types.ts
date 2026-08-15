@@ -27,6 +27,8 @@ export interface GoalRef {
 export interface CreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
+  /** Standing human authorization to continue after a session resume; omitted means no. */
+  readonly autoResume?: boolean
 }
 
 /** Wire-safe acknowledgement of one created goal. */
@@ -38,6 +40,7 @@ export interface CreateGoalResult {
 export interface EditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
+  readonly autoResume?: boolean
 }
 
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -65,6 +68,12 @@ export interface GoalSnapshot extends GoalRef {
   readonly blockedReason?: GoalBlockReason
   /** Total admitted goal-round cap. */
   readonly maxGoalRounds: number
+  /**
+   * Standing human authorization for a continuation consumer to re-arm this
+   * goal after a session resume. Only a human-attested create or edit sets it;
+   * it never implies authority on a forked lineage.
+   */
+  readonly autoResume: boolean
 }
 
 /** Whether this live process may automatically continue an active goal. */

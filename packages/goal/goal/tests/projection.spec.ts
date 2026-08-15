@@ -149,7 +149,7 @@ describe('goal projection unit', () => {
       source: { kind: 'user' },
     })
     const user = { type: 'user/message', seq: 0, time: 1, data: plainUser } as never
-    const state = { goal: { id: 'g1', revision: 1, objective: 'x', phase: 'active', maxGoalRounds: 4 }, roundsStarted: 0, createdAt: 1, updatedAt: 1 } as never
+    const state = { goal: { id: 'g1', revision: 1, objective: 'x', phase: 'active', maxGoalRounds: 4, autoResume: false }, roundsStarted: 0, createdAt: 1, updatedAt: 1 } as never
     const empty = null
     expect(applyGoalProjection(empty, user)).toBe(empty)
     const queuedUser = {

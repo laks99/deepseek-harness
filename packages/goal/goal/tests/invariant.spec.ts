@@ -11,7 +11,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 
 const change: GoalSnapshotChangeMeta = {
   kind: 'goal/change',
-  version: 1,
+  version: 2,
   operation: 'create',
   goal: {
     id: GoalId('goal-invariant'),
@@ -19,6 +19,7 @@ const change: GoalSnapshotChangeMeta = {
     objective: 'check the stream',
     phase: 'active',
     maxGoalRounds: 2,
+    autoResume: false,
   },
   roundsStarted: 0,
   createdAt: 1,

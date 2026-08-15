@@ -72,6 +72,7 @@ const goalProjectionSchema: ZodType<GoalProjection | null> = zod.union([
       phase: zod.union([zod.literal('active'), zod.literal('paused'), zod.literal('blocked'), zod.literal('complete')]),
       blockedReason: zod.object({ code: zod.string(), message: zod.string() }).optional(),
       maxGoalRounds: zod.number().int().positive(),
+      autoResume: zod.boolean(),
     }),
     roundsStarted: zod.number().int().nonnegative(),
     createdAt: zod.number(),
@@ -136,6 +137,7 @@ interface GoalCache {
 interface ResolvedCreateGoal {
   readonly objective: string
   readonly maxGoalRounds: number
+  readonly autoResume: boolean
 }
 
 /** Validate a caller-visible positive safe-integer round cap. */
@@ -159,6 +161,7 @@ function resolveCreateGoal(request: CreateGoalRequest, defaultMaxGoalRounds: num
   return {
     objective: resolveObjective(request.objective),
     maxGoalRounds: resolveMaxGoalRounds(request.maxGoalRounds ?? defaultMaxGoalRounds),
+    autoResume: request.autoResume ?? false,
   }
 }
 
@@ -208,7 +211,7 @@ export class GoalService extends TypertRemoteService {
         init: () => null,
         apply: applyGoalProjection,
         view: state => state,
-        stateVersion: 4,
+        stateVersion: 5,
       })
     })
   }
@@ -245,7 +248,7 @@ export class GoalService extends TypertRemoteService {
    * Create and arm a goal. A completed goal may be replaced; every other
    * current phase must be cleared or resumed instead.
    * @param agent - owning live agent.
-   * @param request - objective and optional round cap.
+   * @param request - objective, optional round cap, and optional auto-resume opt-in.
    * @returns the created live view.
    */
   create(agent: Agent, request: CreateGoalRequest): GoalView {
@@ -262,29 +265,34 @@ export class GoalService extends TypertRemoteService {
       objective: spec.objective,
       phase: 'active',
       maxGoalRounds: spec.maxGoalRounds,
+      autoResume: spec.autoResume,
     }
     return this.commitSnapshot(agent, cache, 'create', goal, 0, now, now, 'armed')
   }
 
   /**
-   * Edit objective and/or round cap without changing phase.
+   * Edit objective, round cap, and/or the auto-resume opt-in without changing
+   * phase. This is the only operation permitted to replace `autoResume`.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @param request - at least one replacement field.
    * @returns the edited view.
    */
+  // Only `edit` may replace autoResume; every other transition preserves it.
   @Remote('edit')
   edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView {
     const cache = this.prepareMutation(agent)
     const current = this.expectCurrent(cache, ref)
-    if (request.objective === undefined && request.maxGoalRounds === undefined) {
-      throw new GoalError('goal edit requires objective and/or maxGoalRounds', 'GOAL_INVALID_EDIT')
+    if (request.objective === undefined && request.maxGoalRounds === undefined
+      && request.autoResume === undefined) {
+      throw new GoalError('goal edit requires objective, maxGoalRounds, and/or autoResume', 'GOAL_INVALID_EDIT')
     }
     const goal: GoalSnapshot = {
       ...current,
       revision: current.revision + 1,
       ...request.objective === undefined ? {} : { objective: resolveObjective(request.objective) },
       ...request.maxGoalRounds === undefined ? {} : { maxGoalRounds: resolveMaxGoalRounds(request.maxGoalRounds) },
+      ...request.autoResume === undefined ? {} : { autoResume: request.autoResume },
     }
     return this.commitCurrent(agent, cache, 'edit', goal, cache.activation)
   }
@@ -454,6 +462,7 @@ export class GoalService extends TypertRemoteService {
       objective: current.objective,
       phase,
       maxGoalRounds: current.maxGoalRounds,
+      autoResume: current.autoResume,
     }
   }
 

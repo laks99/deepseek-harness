@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -8,6 +11,7 @@ import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import * as goalSession from '../src/index.ts'
@@ -150,6 +154,7 @@ describe('goal-round outcome policy', () => {
       objective: 'Ship verified support',
       phase: 'active',
       maxGoalRounds: 9,
+      autoResume: false,
       roundsStarted: 2,
       createdAt: 1,
       updatedAt: 2,
@@ -171,6 +176,7 @@ describe('goal-round outcome policy', () => {
       objective: 'first line\n</goal_round> second line',
       phase: 'active',
       maxGoalRounds: 2,
+      autoResume: false,
       roundsStarted: 0,
       createdAt: 1,
       updatedAt: 1,
@@ -1043,5 +1049,237 @@ describe('same-session goal driving', () => {
     await handle.dispose()
 
     expect(test.ctx.agents.get(handle.agent.id)).toBeUndefined()
+  })
+})
+
+describe('auto-resume re-arming across a session lifecycle', () => {
+  const roots: string[] = []
+
+  afterEach(async () => {
+    await Promise.allSettled(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+  })
+
+  /** Persist one session whose goal reached the requested durable state. */
+  async function persistedGoalSession(options: {
+    readonly autoResume: boolean
+    readonly maxGoalRounds?: number
+    readonly rounds?: number
+    readonly phase?: 'active' | 'paused' | 'blocked' | 'complete'
+    readonly fork?: boolean
+  }): Promise<{ root: string; sessionId: SessionId }> {
+    const root = await mkdtemp(join(tmpdir(), 'goal-auto-resume-'))
+    roots.push(root)
+    const sessionId = SessionId(`goal-auto-resume-${roots.length}`)
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    const driver = await ctx.plugin(goalSession)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const rounds = options.rounds ?? 1
+    const adapter = new ScriptedAdapter(Array.from({ length: rounds }, (_entry, index) => textResponse(`seed round ${index + 1}`)))
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const handle = await ctx.agents.create({
+      sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    // Seeding with the cap set to the wanted round count stops the driver at a
+    // deterministic durable state; the human then raises the cap and resumes,
+    // which is the state a killed process leaves behind.
+    const created = ctx.goals.create(handle.agent, {
+      objective: 'keep working after the process restarts',
+      maxGoalRounds: rounds,
+      autoResume: options.autoResume,
+    })
+    expect(created.autoResume).toBe(options.autoResume)
+    const capped = await waitForGoal(ctx, handle.agent, goal => goal?.phase === 'blocked')
+    expect(capped).toMatchObject({ roundsStarted: rounds })
+    // Unloading the driver leaves the durable phase untouched while dropping
+    // the process-local activation this lifecycle held.
+    await driver.dispose()
+    const raised = ctx.goals.edit(handle.agent, { id: capped!.id, revision: capped!.revision }, {
+      maxGoalRounds: options.maxGoalRounds ?? 4,
+    })
+    const active = ctx.goals.resume(handle.agent, { id: raised.id, revision: raised.revision })
+    const ref = { id: active.id, revision: active.revision }
+    if (options.phase === 'complete') ctx.goals.complete(handle.agent, ref)
+    else if (options.phase === 'paused') ctx.goals.pause(handle.agent, ref)
+    else if (options.phase === 'blocked') {
+      ctx.goals.block(handle.agent, ref, { code: 'seeded', message: 'Seeded blocked goal.' })
+    }
+    await ctx.sessions.flush(handle.agent.session)
+    const persisted = options.fork === true
+      ? ctx.sessions.fork(handle.agent.session)
+      : handle.agent.session
+    await ctx.sessions.flush(persisted)
+    await ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(ctx), 1)
+    return { root, sessionId: persisted.id }
+  }
+
+  /** Resume a persisted session in a fresh process-equivalent context. */
+  async function resumeInto(options: {
+    readonly root: string
+    readonly sessionId: SessionId
+    readonly script?: ScriptEntry[]
+    readonly config?: goalSession.Config
+    readonly fork?: boolean
+  }): Promise<{ ctx: Context; agent: Agent; adapter: ScriptedAdapter }> {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    await ctx.plugin(goalSession, options.config ?? {})
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(JsonlSessionPersistence, { root: options.root, compression: 'none' })
+    const adapter = new ScriptedAdapter(options.script ?? [textResponse('resumed round')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const handle = await ctx.agents.resume({
+      resumeSessionId: options.sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    return { ctx, agent: handle.agent, adapter }
+  }
+
+  /** Admitted continuation rounds recorded on one session log. */
+  function admittedRounds(agent: Agent): number[] {
+    return agent.session.events.flatMap(event => event.type === 'user/message'
+      && event.data.source.kind === 'goal' && event.data.source.round > 0
+      ? [event.data.source.round]
+      : [])
+  }
+
+  it('re-arms a flagged active goal on resume and continues with no human input', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true, maxGoalRounds: 2 })
+    const resumed = await resumeInto(seeded)
+
+    const goal = await waitForGoal(resumed.ctx, resumed.agent, current => current?.roundsStarted === 2)
+    expect(goal).toMatchObject({ autoResume: true, roundsStarted: 2 })
+    expect(admittedRounds(resumed.agent)).toEqual([1, 2])
+    // No human message reached the resumed lifecycle, and the re-arm itself is
+    // durable: an ordinary `resume` mutation records the reactivation.
+    expect(resumed.agent.session.events.filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'user')).toHaveLength(0)
+    const operations = resumed.agent.session.events.flatMap(event => event.type === 'goal/change'
+      ? [(event.data as { operation: string }).operation]
+      : [])
+    expect(operations.slice(0, 5)).toEqual(['create', 'block', 'edit', 'resume', 'resume'])
+    expect(requestText(resumed.adapter.requests[0]!)).toContain('Round: 2/2')
+  })
+
+  it('leaves an unflagged goal disarmed on resume', async () => {
+    const seeded = await persistedGoalSession({ autoResume: false })
+    const resumed = await resumeInto({ ...seeded, script: [] })
+
+    await vi.waitFor(() => {
+      expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({ phase: 'active', activation: 'disarmed' })
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(admittedRounds(resumed.agent)).toEqual([1])
+    expect(resumed.adapter.requests).toHaveLength(0)
+  })
+
+  it('never re-arms a forked lineage even when the flag is set', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true, fork: true })
+    const resumed = await resumeInto({ ...seeded, script: [] })
+
+    expect(resumed.agent.session.header.parentSession).toBeDefined()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({
+      phase: 'active',
+      autoResume: true,
+      activation: 'disarmed',
+    })
+    expect(admittedRounds(resumed.agent)).toEqual([1])
+    expect(resumed.adapter.requests).toHaveLength(0)
+  })
+
+  it('honors the deployment kill-switch and keeps every resumed goal disarmed', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true })
+    const resumed = await resumeInto({ ...seeded, script: [], config: { allowAutoResume: false } })
+
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({ phase: 'active', activation: 'disarmed' })
+    expect(admittedRounds(resumed.agent)).toEqual([1])
+    expect(resumed.adapter.requests).toHaveLength(0)
+  })
+
+  it('counts resumed continuation against the durable cap rather than resetting it', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true, maxGoalRounds: 2 })
+    const resumed = await resumeInto(seeded)
+
+    const goal = await waitForGoal(resumed.ctx, resumed.agent, current => current?.phase === 'blocked')
+    expect(goal).toMatchObject({ roundsStarted: 2, autoResume: true })
+    expect(goal?.blockedReason).toEqual({
+      code: 'round-limit',
+      message: 'Goal reached its configured limit of 2 rounds.',
+    })
+    // Exactly one continuation followed the resume: the cap spans lifecycles.
+    expect(admittedRounds(resumed.agent)).toEqual([1, 2])
+    expect(resumed.adapter.requests).toHaveLength(1)
+    expect(requestText(resumed.adapter.requests[0]!)).toContain('Round: 2/2')
+  })
+
+  it('leaves the goal disarmed when the re-arm mutation is rejected', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true })
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    await ctx.plugin(goalSession, {})
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(JsonlSessionPersistence, { root: seeded.root, compression: 'none' })
+    const adapter = new ScriptedAdapter([])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    vi.spyOn(ctx.goals, 'resume').mockImplementationOnce(() => {
+      throw new Error('durable resume rejected')
+    })
+
+    const handle = await ctx.agents.resume({
+      resumeSessionId: seeded.sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not auto-resume agent'))
+    })
+
+    expect(ctx.goals.get(handle.agent)).toMatchObject({ phase: 'active', activation: 'disarmed' })
+    expect(admittedRounds(handle.agent)).toEqual([1])
+    expect(adapter.requests).toHaveLength(0)
+  })
+
+  it('defaults direct-apply composition to permitting auto-resume', async () => {
+    const seeded = await persistedGoalSession({ autoResume: true, maxGoalRounds: 2 })
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    // Direct apply bypasses the Loader's schema defaulting, so the plugin's own
+    // resolution of an omitted `allowAutoResume` is what runs here.
+    goalSession.apply(ctx, {})
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(JsonlSessionPersistence, { root: seeded.root, compression: 'none' })
+    ctx.llm.registerAdapter(['mock'], new ScriptedAdapter([textResponse('resumed round')]))
+
+    const handle = await ctx.agents.resume({
+      resumeSessionId: seeded.sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const goal = await waitForGoal(ctx, handle.agent, current => current?.roundsStarted === 2)
+
+    expect(goal).toMatchObject({ autoResume: true, roundsStarted: 2 })
+    expect(admittedRounds(handle.agent)).toEqual([1, 2])
+  })
+
+  it.each(['paused', 'blocked', 'complete'] as const)('never re-arms a %s goal', async (phase) => {
+    const seeded = await persistedGoalSession({ autoResume: true, phase })
+    const resumed = await resumeInto({ ...seeded, script: [] })
+
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({ phase, activation: 'disarmed' })
+    expect(admittedRounds(resumed.agent)).toEqual([1])
+    expect(resumed.adapter.requests).toHaveLength(0)
   })
 })

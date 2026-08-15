@@ -96,7 +96,7 @@ describe('@deepseek-ai/dsh-command-goal registration', () => {
     expect(test.ctx.commands.list(test.agent)).toContainEqual({
       name: 'goal',
       description: 'set or view the goal for a long-running task',
-      input: { hint: '[<objective>|clear|edit <objective>|pause|resume]' },
+      input: { hint: '[<objective>|clear|edit <objective>|pause|resume|auto-resume on|off]' },
     })
     expect(test.ctx.commands.find(test.agent, 'goal')).toBeDefined()
 
@@ -110,7 +110,7 @@ describe('/goal human command', () => {
     const test = await harness()
     await expect(run(test)).resolves.toEqual({
       kind: 'success',
-      text: 'No goal is currently set.\nUsage: /goal [<objective>|clear|edit <objective>|pause|resume]',
+      text: 'No goal is currently set.\nUsage: /goal [<objective>|clear|edit <objective>|pause|resume|auto-resume on|off]',
     })
     expect(domainEvents(test.session)).toEqual([])
   })
@@ -230,5 +230,52 @@ describe('/goal human command', () => {
     const test = await harness()
     vi.spyOn(test.ctx.goals, 'get').mockImplementationOnce(() => { throw new Error('unexpected failure') })
     await expect(run(test)).rejects.toThrow('unexpected failure')
+  })
+})
+
+describe('/goal auto-resume', () => {
+  it('reports the durable setting in every rendered status', async () => {
+    const test = await harness()
+    const created = await run(test, ' finish the migration')
+
+    expect(created.kind).toBe('success')
+    expect(created.text).toContain('Auto-resume: off')
+  })
+
+  it('turns the standing authorization on and off', async () => {
+    const test = await harness()
+    await run(test, ' finish the migration')
+
+    const armed = await run(test, ' auto-resume on')
+    expect(armed.kind).toBe('success')
+    expect(armed.text).toContain('Auto-resume: on')
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ autoResume: true, phase: 'active' })
+
+    const revoked = await run(test, ' auto-resume off')
+    expect(revoked.text).toContain('Auto-resume: off')
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ autoResume: false, phase: 'active' })
+  })
+
+  it('rejects a missing or unknown setting and a missing goal', async () => {
+    const test = await harness()
+    const noGoal = await run(test, ' auto-resume on')
+    expect(noGoal.kind).toBe('error')
+    expect(noGoal.text).toContain('requires one')
+
+    await run(test, ' finish the migration')
+    for (const suffix of [' auto-resume', ' auto-resume maybe']) {
+      const invalid = await run(test, suffix)
+      expect(invalid.kind).toBe('error')
+      expect(invalid.text).toContain('auto-resume on|off')
+    }
+  })
+
+  it('publishes the setting in the command hint', async () => {
+    const test = await harness()
+    expect(test.ctx.commands.list(test.agent)).toContainEqual({
+      name: 'goal',
+      description: 'set or view the goal for a long-running task',
+      input: { hint: '[<objective>|clear|edit <objective>|pause|resume|auto-resume on|off]' },
+    })
   })
 })
