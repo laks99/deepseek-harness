@@ -136,8 +136,7 @@ describe('parent-only override inheritance snapshot', () => {
     const records = result.stdout.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
     expect(records.at(-1)).toMatchObject({
       type: 'result',
-      sessionId,
-      output: 'The delegated child was denied by the sandbox. PARENT_DONE',
+      finalResponse: 'The delegated child was denied by the sandbox. PARENT_DONE',
     })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

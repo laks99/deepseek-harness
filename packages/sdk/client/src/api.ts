@@ -92,7 +92,7 @@ export class DeepSeekHarness implements AsyncDisposable {
   /**
    * Run one prompt on a fresh (or named) session.
    * @param input - prompt text, or content blocks sent verbatim.
-   * @param options - optional session id and per-notification observer.
+   * @param options - optional session id, per-notification observer, and abandonment signal.
    * @returns the owned activity interval.
    */
   run(input: string | ContentBlock[], options?: RunOptions): Promise<RunResult> {
@@ -118,12 +118,19 @@ export class DeepSeekHarness implements AsyncDisposable {
   }
 }
 
-/** Per-run options: target session and streaming observer. */
+/** Per-run options: target session, streaming observer, and abandonment. */
 export interface RunOptions {
   /** Session id to run on; omitted mints a fresh session per call. */
   sessionId?: string
   /** Observer invoked with every notification for this session tree, in wire order. */
   onNotification?: (notification: HarnessNotification) => void
+  /**
+   * Abandonment signal: aborting sends `session/cancel` for this run's
+   * session once. The run still resolves with the interval it observed,
+   * because the cancelled agent's convergence to idle is what closes it; it
+   * does not reject with the abort reason.
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -139,11 +146,11 @@ export class HarnessSession {
   /**
    * Queue one prompt, then observe the whole session through its next idle.
    * @param input - prompt text, or content blocks sent verbatim.
-   * @param options - optional per-notification observer.
+   * @param options - optional per-notification observer and abandonment signal.
    * @returns the owned activity interval; rejects on transport loss, timeout,
    * or a protocol error.
    */
-  async run(input: string | ContentBlock[], options?: Pick<RunOptions, 'onNotification'>): Promise<RunResult> {
+  async run(input: string | ContentBlock[], options?: Pick<RunOptions, 'onNotification' | 'signal'>): Promise<RunResult> {
     await this.harness.start()
     const client = this.harness.client
     const contentBlocks = normalizeInput(input)
@@ -165,8 +172,22 @@ export class HarnessSession {
       notifications.push(notification)
       options?.onNotification?.(notification)
     }
+    const signal = options?.signal
+    const requestCancel = (): void => {
+      void client.cancel(this.id).catch(() => {
+        // A refused or undeliverable cancellation is not separately reportable
+        // through this pending run: the interval still closes on the agent's
+        // next idle, and transport loss already rejects the awaited
+        // subscription below.
+      })
+    }
     try {
+      // After the prompt, so the cancellation names a session the runtime holds.
       const messageId = await client.prompt(this.id, contentBlocks)
+      if (signal !== undefined) {
+        if (signal.aborted) requestCancel()
+        else signal.addEventListener('abort', requestCancel, { once: true })
+      }
       let received = false
       while (true) {
         const notification = await subscription.next()
@@ -182,6 +203,7 @@ export class HarnessSession {
           && notification.params.status === 'idle') break
       }
     } finally {
+      signal?.removeEventListener('abort', requestCancel)
       subscription.close()
     }
 

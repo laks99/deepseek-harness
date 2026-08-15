@@ -164,8 +164,7 @@ describe('agent-instructions resume snapshot', () => {
     const records = result.stdout.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
     expect(records.at(-1)).toMatchObject({
       type: 'result',
-      sessionId,
-      output: 'RESUME_DONE',
+      finalResponse: 'RESUME_DONE',
     })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
@@ -228,8 +227,7 @@ describe('agent-instructions resume snapshot', () => {
     expect(result.stdout.trimEnd().split('\n').map(line => JSON.parse(line) as Record<string, unknown>).at(-1))
       .toMatchObject({
         type: 'result',
-        sessionId,
-        output: 'RESUME_DONE',
+        finalResponse: 'RESUME_DONE',
       })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

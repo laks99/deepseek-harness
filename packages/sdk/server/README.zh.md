@@ -24,6 +24,8 @@ Stdout 只承载 JSON-RPC 帧。部署不得组合 stdout logger；诊断应写�
 
 `initialize.serverInfo.name` 的协议稳定值为 `deepseek-harness-sdk-runtime`。可选的正整数 `initialize.maxTokens` 会成为每个 SDK 创建的 agent 及其进程内后代的请求输出上限；非法值会使初始化失败，省略时则不发送 SDK 上限，并应用所选适配器或提供方路由的默认值。`session/prompt` 将一条带标识的用户消息排入队列，并立即返回 `{ messageId }`。服务器将每个持久事实作为 `session.event` 流式发出，并将整个 agent 生命周期的每次状态转换作为 `session.status` 发出；它不会把某条助手消息或 `turn/end` 归属于该提示词。同一会话上的独立请求可以继续排入更多工作。持久化根目录和 persona 由 `cordis.yml` 提供。
 
+`session/cancel` 映射为对该会话 agent 调用 `Agent.cancel({ kind: 'user' }, { keepInbox: true })`，且从不创建 agent。它在取消下达后立刻应答，绝不等待收敛：该瞬间 agent 状态为 `running` 时应答 `cancelled`，否则应答 `idle`；服务器对该 id 没有存活 agent 时应答 `unknown-session`——包括首个 `session/prompt` 尚未被应答的会话，以及 agent 因仅重载 agent-loop 而离开注册表的会话，而 `session/prompt` 对后一情形改为报错，因为它没有地方投递消息。状态在下达前的同一同步步骤中立即读取，因为对静止 agent 取消是空操作，其返回值无法区分这两种结果。`keepInbox` 意味着正在执行的轮次被中止，而尚未开始的排队工作仍留在队列中等待后续轮次；记录的 `turn/end` 携带 `{ kind: 'aborted', reason: { kind: 'user' } }`，而 agent 抵达静止会以 `session.status` 的 `idle` 通知送达。约定是处理器不等待该收敛，而不是应答帧一定先于该通知——观察到的顺序源于回退是异步的，客户端应读取该通知而非推断它。
+
 ## 模型体验
 
 ### SDK 用户消息
@@ -42,7 +44,8 @@ Stdout 只承载 JSON-RPC 帧。部署不得组合 stdout logger；诊断应写�
 
 ## 已知限制与暂缓事项
 
-- **协议没有逐会话关闭或提示词取消方法**：SDK 创建的 agent 会一直存活到进程关闭。
+- **协议没有逐会话关闭方法**：取消会停止会话的活动，但 SDK 创建的 agent 会一直存活到进程关闭。
+- **取消作用于整个 agent，而非单条提示词**：`session/cancel` 会中止该会话正在做的任何事；它无法针对某个已排队的 `MessageId`，也无法报告它终结了哪一轮。
 - **没有逐提示词结果**：`MessageId` 只标识 inbox 准入；拥有自动化活动区间的客户端必须自行定义并观察该区间。
 - **stdout 纯净性由部署保证**：外围配置仍可能加载 stdout logger 并破坏 JSON-RPC 通道；此插件不会检查或否决同级 logger。
 - **自动挂载适配器仅支持 DeepSeek**：`initialize` 可以复用任何预先注册的模型适配器，但唯一的回退行为是挂载 `dsh-llm-deepseek`。

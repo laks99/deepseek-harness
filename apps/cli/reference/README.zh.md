@@ -25,9 +25,11 @@
 | Profile | 参数 |
 |---|---|
 | `web` | `--host`、`--port`、可重复的 `--trusted-host` |
-| `headless` | 任务文本，作为位置参数 |
+| `headless` | 任务文本（位置参数）、`--output-format <text\|stream-json>` |
 
-一次性任务（`dsh --profile headless "run the tests"`）通过核心注册表创建一个全新的持久化 Agent（智能体），提交任务、等待完全停稳并对会话执行 flush，再从其持久化事件区间中推导最后一个非空 assistant 文本与最终 `turn/end` 原因。它在 stdout 打印文本，并在原因为 `completed` 时以 0 退出，否则以 1 退出。没有任务的调用是该应用的用法错误。随附 headless profile 不挂载 ApiProxy、Host、HTTP 服务器、Web 运行时或浏览器客户端；成功运行不会向 stderr 写入任何内容，也不会打开监听端口。
+一次性任务（`dsh --profile headless "run the tests"`）通过核心注册表创建一个全新的持久化 Agent（智能体），提交任务、等待完全停稳并对会话执行 flush，再从其持久化事件区间中推导最后一个非空 assistant 文本与最终 `turn/end` 原因。它在 stdout 打印文本，并在原因为 `completed` 时以 0 退出，否则以 1 退出。没有任务的调用，或 `--output-format` 取值不在两个受支持值之内的调用，都是该应用的用法错误。随附 headless profile 不挂载 ApiProxy、Host、HTTP 服务器、Web 运行时或浏览器客户端；成功运行不会向 stderr 写入任何内容，也不会打开监听端口。
+
+`--output-format stream-json` 把那一行文本替换为每行一个 JSON 对象——每个 session 事件在提交时输出，最后是终止帧 `{"type":"result","finalResponse":…,"turnEnd":…}`——stdout 不再写出其他任何内容，而 stderr 与退出码与上述一致（[格式说明](../../../packages/bundle/headless/README.md#output-formats)）。
 
 可在不启动的情况下检查组合出的配置树：
 

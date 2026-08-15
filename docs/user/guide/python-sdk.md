@@ -78,6 +78,8 @@ with DeepSeekHarness(
 print(result.final_response)
 ```
 
+To stop a task that is taking too long, call `harness.client.cancel(session_id)` from another thread. The blocked `run()` then returns the work it observed before the agent stopped, instead of losing it to a killed runtime.
+
 `DeepSeekHarness` starts the bundled runtime lazily and reuses it until the context manager exits. Reusing the same harness and session id preserves the session-owned Bash process, including its working directory, exported variables, and shell functions. Use a fresh session id for an independent task; reuse an id only when the next call should continue the same durable conversation.
 
 ## Understand the example composition

@@ -35,9 +35,22 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function mockCompletionServer(): Promise<{ url: string; requests: unknown[]; headers: IncomingMessage['headers'][] }> {
+interface MockCompletionServer {
+  url: string
+  requests: unknown[]
+  headers: IncomingMessage['headers'][]
+  /** Complete every held completion; a no-op unless the server was built with `hold`. */
+  release(): void
+}
+
+/**
+ * @param options.hold - keep each completion open until {@link MockCompletionServer.release},
+ * so a test can act while the model request is genuinely in flight.
+ */
+async function mockCompletionServer(options: { hold?: boolean } = {}): Promise<MockCompletionServer> {
   const requests: unknown[] = []
   const headers: IncomingMessage['headers'][] = []
+  const held = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
     let body = ''
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
@@ -46,17 +59,38 @@ async function mockCompletionServer(): Promise<{ url: string; requests: unknown[
       headers.push(request.headers)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.write('data: {"choices":[{"delta":{"role":"assistant","content":null,"reasoning_content":""}}]}\n\n')
-      response.write('data: {"choices":[{"delta":{"content":"done"}}]}\n\n')
-      response.write('data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
-      response.write('data: [DONE]\n\n')
-      response.end()
+      const finish = (): void => {
+        // A cancelled turn aborts its fetch, destroying this response first.
+        if (response.destroyed || response.writableEnded) return
+        response.write('data: {"choices":[{"delta":{"content":"done"}}]}\n\n')
+        response.write('data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
+        response.write('data: [DONE]\n\n')
+        response.end()
+      }
+      if (options.hold === true) void held.promise.then(finish)
+      else finish()
     })
   })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
-  return { url: `http://127.0.0.1:${address.port}`, requests, headers }
+  return { url: `http://127.0.0.1:${address.port}`, requests, headers, release: () => { held.resolve(undefined) } }
+}
+
+/** The most recent `session.status` notification for one session, or `undefined`. */
+function lastStatus(transport: FakeTransport, sessionId: string): string | undefined {
+  const notification = transport.notifications.findLast(entry =>
+    entry.method === 'session.status' && entry.params?.sessionId === sessionId)
+  return notification?.params?.status as string | undefined
+}
+
+/** The `data.reason` of the most recent `turn/end` event on the wire. */
+function lastTurnEndReason(transport: FakeTransport): unknown {
+  const notification = transport.notifications.findLast(entry =>
+    entry.method === 'session.event'
+    && (entry.params?.event as { type?: unknown } | undefined)?.type === 'turn/end')
+  return (notification?.params?.event as { data?: { reason?: unknown } } | undefined)?.data?.reason
 }
 
 async function makeHarness(storageDir: string) {
@@ -239,6 +273,122 @@ describe('HarnessSdkJsonRpcServer', () => {
     await expect(prompt('after detach')).rejects.toThrow('session agent was disposed outside the server: zombie')
     // The detached agent was never driven by the rejected prompt.
     expect(followup).toHaveBeenCalledOnce()
+    await server.shutdown()
+  })
+
+  it('cancels an in-flight turn, reporting issuance while convergence follows on the wire', { timeout: 15_000 }, async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-cancel-running-'))
+    const llmServer = await mockCompletionServer({ hold: true })
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    vi.stubEnv('DEEPSEEK_BASE_URL', llmServer.url)
+    const ctx = await makeHarness(storageDir)
+    try {
+      const transport = new FakeTransport()
+      const server = new HarnessSdkJsonRpcServer(ctx, transport)
+      await server.initialize({ cwd: storageDir, provider: 'deepseek-official', model: 'cancel-model' })
+      await server.handleRequest('session/prompt', {
+        sessionId: 'running',
+        contentBlocks: [{ type: 'text', text: 'take your time' }],
+      })
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(1) })
+      expect(lastStatus(transport, 'running')).toBe('running')
+
+      expect(await server.handleRequest('session/cancel', { sessionId: 'running' }))
+        .toEqual({ status: 'cancelled' })
+
+      await vi.waitFor(() => { expect(lastStatus(transport, 'running')).toBe('idle') })
+      expect(lastTurnEndReason(transport)).toEqual({ kind: 'aborted', reason: { kind: 'user' } })
+      // Idempotent: the converged agent has nothing in flight for a second request.
+      expect(await server.handleRequest('session/cancel', { sessionId: 'running' }))
+        .toEqual({ status: 'idle' })
+
+      await server.handleRequest('shutdown', undefined)
+    } finally {
+      // Releasing here, not after the assertions, keeps a failed expectation
+      // from leaving the held response open and hanging the suite's teardown.
+      llmServer.release()
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports idle for a quiescent session and leaves it able to run again', { timeout: 15_000 }, async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-cancel-idle-'))
+    const llmServer = await mockCompletionServer()
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    vi.stubEnv('DEEPSEEK_BASE_URL', llmServer.url)
+    const ctx = await makeHarness(storageDir)
+    try {
+      const transport = new FakeTransport()
+      const server = new HarnessSdkJsonRpcServer(ctx, transport)
+      await server.initialize({ cwd: storageDir, provider: 'deepseek-official', model: 'cancel-model' })
+      await server.handleRequest('session/prompt', {
+        sessionId: 'quiet',
+        contentBlocks: [{ type: 'text', text: 'answer now' }],
+      })
+      await vi.waitFor(() => { expect(lastStatus(transport, 'quiet')).toBe('idle') })
+
+      expect(await server.handleRequest('session/cancel', { sessionId: 'quiet' }))
+        .toEqual({ status: 'idle' })
+      expect(lastTurnEndReason(transport)).toEqual({ kind: 'completed' })
+
+      await server.handleRequest('session/prompt', {
+        sessionId: 'quiet',
+        contentBlocks: [{ type: 'text', text: 'and again' }],
+      })
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(2) })
+
+      await server.handleRequest('shutdown', undefined)
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports unknown-session instead of an error for an id it holds no agent for', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-cancel-unknown-'))
+    const ctx = await makeHarness(storageDir)
+    try {
+      const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+
+      expect(await server.handleRequest('session/cancel', { sessionId: 'never-prompted' }))
+        .toEqual({ status: 'unknown-session' })
+      // Cancellation is not a session constructor.
+      expect(ctx.agents.get(SessionId('never-prompted'))).toBeUndefined()
+
+      await server.shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports unknown-session for a session whose agent was disposed outside the server', async () => {
+    const cancel = vi.fn<Agent['cancel']>()
+    const agent = ({
+      id: SessionId('zombie'),
+      status: 'running',
+      cancel,
+      followup: vi.fn<Agent['followup']>(),
+    } satisfies Pick<Agent, 'id' | 'status' | 'cancel' | 'followup'>) as unknown as Agent
+    let live = true
+    const ctx = {
+      on: vi.fn(() => () => undefined),
+      agents: {
+        create: vi.fn(async () => ({ agent, dispose: vi.fn(() => Promise.resolve()) })),
+        get: (id: SessionId) => (live && String(id) === 'zombie' ? agent : undefined),
+      },
+      get: () => undefined,
+    } as unknown as Context
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    await server.prompt({ sessionId: 'zombie', contentBlocks: [{ type: 'text', text: 'hi' }] })
+
+    expect(await server.cancel({ sessionId: 'zombie' })).toEqual({ status: 'cancelled' })
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+
+    live = false
+    expect(await server.cancel({ sessionId: 'zombie' })).toEqual({ status: 'unknown-session' })
+    expect(cancel).toHaveBeenCalledOnce()
     await server.shutdown()
   })
 

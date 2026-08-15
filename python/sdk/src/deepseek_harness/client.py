@@ -15,7 +15,7 @@ from typing import Callable, TypeAlias, TypeVar
 from pydantic import BaseModel
 
 from .errors import JsonRpcError, TransportClosedError
-from .models import IncomingRequest, InitializeResponse, JsonObject, JsonValue, Notification
+from .models import CancelStatus, IncomingRequest, InitializeResponse, JsonObject, JsonValue, Notification
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 NotificationFilter: TypeAlias = Callable[[Notification], bool]
@@ -153,6 +153,33 @@ class HarnessClient:
             notification_subscription=notification_subscription,
         )
         return response.messageId
+
+    def cancel(self, session_id: str) -> CancelStatus:
+        """Ask the runtime to cancel one session's activity.
+
+        Idempotent, and not an error for a session the runtime holds no agent
+        for. The result reports issuance, never convergence: a ``cancelled``
+        session reaches quiescence through a later ``session.status``
+        notification. Safe to call from another thread while that session's
+        :meth:`session_prompt` or ``Session.run`` is still in flight.
+
+        Args:
+            session_id: The session to cancel.
+
+        Returns:
+            ``cancelled``, ``idle``, or ``unknown-session``.
+
+        Raises:
+            JsonRpcError: A runtime that predates the method answers the error
+                its dispatcher produces for an unknown method name.
+            ValueError: The runtime answered a status outside the protocol.
+        """
+        response = self.request(
+            "session/cancel",
+            {"sessionId": session_id},
+            response_model=_SessionCancelResponse,
+        )
+        return response.status
 
     def request(
         self,
@@ -547,6 +574,10 @@ class NotificationSubscription:
 
 class _SessionPromptResponse(BaseModel):
     messageId: str
+
+
+class _SessionCancelResponse(BaseModel):
+    status: CancelStatus
 
 
 class _ShutdownResponse(BaseModel):
