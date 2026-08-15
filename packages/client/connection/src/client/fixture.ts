@@ -1367,26 +1367,32 @@ function backscanTodos(log: readonly SessionEvent[]): TodoItem[] | undefined {
   return undefined
 }
 
-/** Fixture-local mirror of the goal projection value (dsh-goal's GoalProjection shape). */
-interface FxGoalProjection {
+/**
+ * Fixture-local mirror of the goal projection value (dsh-goal's
+ * GoalProjection shape). Ids are plain strings here; the host brands them.
+ * `fixture.client.spec.ts` pins the rest of the members against the real type.
+ */
+export interface FxGoalProjection {
   goal: {
     id: string
     revision: number
     objective: string
     phase: 'active' | 'paused' | 'blocked' | 'complete'
+    blockedReason?: { code: string; message: string }
     maxGoalRounds: number
+    autoResume: boolean
   }
   roundsStarted: number
   createdAt: number
   updatedAt: number
 }
 
-/** One durable goal change. */
+/** One durable goal change, at the host's current `GOAL_CHANGE_VERSION`. */
 type FxGoalChange =
-  | { kind: 'goal/change'; version: 1; operation: 'clear'; cleared: { id: string; revision: number }; clearedAt: number }
+  | { kind: 'goal/change'; version: 2; operation: 'clear'; cleared: { id: string; revision: number }; clearedAt: number }
   | {
     kind: 'goal/change'
-    version: 1
+    version: 2
     operation: 'create' | 'edit' | 'pause' | 'resume' | 'complete'
     goal: FxGoalProjection['goal']
     roundsStarted: number
@@ -1779,8 +1785,17 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
           text = `A goal already exists (${current.goal.objective}). Clear it first.`
         } else {
           const created = appendGoalChange(id, {
-            kind: 'goal/change', version: 1, operation: 'create',
-            goal: { id: `fx-goal-${logOf(id).length}`, revision: 1, objective, phase: 'active', maxGoalRounds: 256 },
+            kind: 'goal/change', version: 2, operation: 'create',
+            goal: {
+              id: `fx-goal-${logOf(id).length}`,
+              revision: 1,
+              objective,
+              phase: 'active',
+              maxGoalRounds: 256,
+              // The host resolves an omitted opt-in to `false`; no fixture
+              // surface carries the human attestation that could set it.
+              autoResume: false,
+            },
             roundsStarted: 0, createdAt: Date.now(), updatedAt: Date.now(),
           })
           text = `Goal created: ${created.goal.objective}`
@@ -1834,13 +1849,16 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       }
       const now = Date.now()
       const projection = appendGoalChange(id, {
-        kind: 'goal/change', version: 1, operation: 'create',
+        kind: 'goal/change', version: 2, operation: 'create',
         goal: {
           id: `fx-goal-${logOf(id).length}`,
           revision: 1,
           objective: request.objective,
           phase: 'active',
           maxGoalRounds: request.maxGoalRounds ?? 256,
+          // The Remote face carries no `autoResume`, exactly like the host's
+          // `RemoteCreateGoalRequest`, so a created goal is never auto-resuming.
+          autoResume: false,
         },
         roundsStarted: 0, createdAt: now, updatedAt: now,
       })
@@ -1881,7 +1899,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       const current = resolved.value
       const tombstone = { id: current.goal.id, revision: current.goal.revision + 1 }
       appendGoalChange(id, {
-        kind: 'goal/change', version: 1, operation: 'clear', cleared: tombstone, clearedAt: Date.now(),
+        kind: 'goal/change', version: 2, operation: 'clear', cleared: tombstone, clearedAt: Date.now(),
       })
       return { ok: true, value: tombstone }
     },
@@ -1912,7 +1930,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       return goalFailure(`invalid goal transition from "${current.goal.phase}"`)
     }
     const projection = appendGoalChange(id, {
-      kind: 'goal/change', version: 1,
+      kind: 'goal/change', version: 2,
       operation: goal.phase === current.goal.phase ? 'edit' : goal.phase === 'paused' ? 'pause' : goal.phase === 'active' ? 'resume' : 'complete',
       goal, roundsStarted: current.roundsStarted, createdAt: current.createdAt, updatedAt: Date.now(),
     })

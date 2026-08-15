@@ -28,9 +28,9 @@ wire 是另一条边界，因此使用另一套类型。`RemoteCreateGoalRequest
 
 source 为 resume 且 intent 为 `interactive` 的 `agent/session-start` 会设置一次待兑现的 `autoResumePending` 位，并请求一次驱动轮次。判断放在该轮次而不是监听器中，因为 goal 领域在同一边界停用续行，而两个独立加载的插件之间的监听器顺序不值得当作约定依赖；在 idle 时所有 session-start 监听器都已完成。该位会在第一次静止轮次中无论看到什么都被兑现，因此 resume 边界无法重新启用某个之后由人类操作创建的目标。
 
-`intent` 是 `ResumeAgentOptions` 与 `agent/session-start` 负载上的新字段，因为“会话被恢复了”原来并不等于“人类打算在这里工作”。宿主共享的 `agentFor` 会为 `session.rename`、`session.models`、`session.selectModel` 与 agent preset 切换执行冷恢复；没有 intent 时，重命名一个已归档会话会悄然开始消耗模型 Round——正是停用续行规则所要防范的风险。这四个调用点传入 `maintenance`；其他所有调用方，包括 CLI、SDK 与任何调度器，都保留 `interactive` 默认值。它有意保持进程本地且不携带会话事件：它所授权的 Round 本身就是持久的，因此回放能重建发生了什么，而无需同时记录进程为何启动。并发调用方会加入进行中的恢复而不是发起第二次，因此 maintenance 调用方只能收窄生命周期策略的行为，绝不会放宽。
+`intent` 是 `ResumeAgentOptions` 与 `agent/session-start` 负载上的新字段，因为“会话被恢复了”原来并不等于“人类打算在这里工作”。宿主共享的 `agentFor` 会为 `session.rename`、`session.models`、`session.selectModel` 与 agent preset 切换执行冷恢复；没有 intent 时，重命名一个已归档会话会悄然开始消耗模型 Round——正是停用续行规则所要防范的风险。这四个调用点传入 `maintenance`；其他所有调用方都保留 `interactive` 默认值，包括旧版 `/api` 提示词路径的 `ensureSession`、普通的 Remote 会话查找，以及由 `resumeSessionId` 重新挂载的已配置 agent。它有意保持进程本地且不携带会话事件：它所授权的 Round 本身就是持久的，因此回放能重建发生了什么，而无需同时记录进程为何启动。并发调用方会加入进行中的恢复而不是发起第二次，因此 maintenance 调用方只能收窄生命周期策略的行为，绝不会放宽。
 
-重新启用续行需要同时满足：`allowAutoResume` 打开、持久 phase 为 `active`、`autoResume` 已设置、仍有剩余 Round 容量、会话头部不含 `parentSession`。随后驱动器调用 `ctx.goals.resume()`——与人类 resume 相同的动词——因此这次重新激活是一次普通的持久变更，日志能准确显示自动续行何时恢复。Round 计数不需要特例：`roundsStarted` 本就从已准入的 goal 来源 `user/message` 事件折叠而来，因此恢复后的生命周期继续朝同一上限计数。
+重新启用续行需要同时满足：`allowAutoResume` 打开、持久 phase 为 `active`、`autoResume` 已设置、仍有剩余 Round 容量、会话头部不含 `parentSession`。随后驱动器调用 `ctx.goals.resume()`——与人类 resume 相同的动词——因此这次重新激活是一次普通的持久变更，日志能准确显示自动续行何时恢复。Round 计数不需要特例：`roundsStarted` 本就从已准入的 goal 来源 `user/message` 事件折叠而来，因此恢复后的生命周期继续朝同一上限计数。由于该变更在形式上与人类操作完全相同，驱动器还会追加一条仅记录日志的 `goal/auto-resumed` 审计事件——`{ goalId, revision, round, roundsRemaining }`，标记为 `ignorable`——每次成功重新启用恰好一条，而在人类 resume、maintenance resume、fork 谱系，以及任何被拒绝或失败的重新启用上一条也不写。该事件是日志中唯一说明“无人请求”的记录。
 
 被排除的情形排除的是授权，而不是能力。`paused`、`blocked` 与 `complete` 记录了人类尚未复审的决定。fork 会继承目标及其已准入 Round，因此两条谱系在同一 Round 预算下继续会重复工作——头部检查同时覆盖刚 fork 出的会话和之后对 fork 会话的任何一次恢复。source 为 `startup` 的边界不开启机会；`clear` 与 `compact` 是 `SessionStartSource` 中今天在整个代码树里都没有生产方的成员，因此同样不开启。
 
@@ -42,19 +42,19 @@ source 为 resume 且 intent 为 `interactive` 的 `agent/session-start` 会设�
 
 ## 测试
 
-goal 领域固定了默认值解析、经由 create 与 edit 的往返、跨所有 phase 转换的保留、由回放强制的“仅 edit 可替换”、解码器对缺失或非布尔值的拒绝，以及对版本 `1` 的拒绝。驱动器的测试矩阵通过基于 `dsh-session-persistence-jsonl` 的真实双生命周期序列运行：一个上下文创建并驱动目标、持久化后销毁；一个全新上下文恢复该会话，并且必须在设置标志时重新启用续行、未设置时保持停用、在 fork 谱系上保持停用、在 `allowAutoResume: false` 下保持停用、消耗剩余上限而不是重置上限，并且绝不从 `paused`、`blocked` 或 `complete` 重新启用。工具测试固定了往返、填充值语义、`edit` 之外的拒绝，以及在缺少人类背书时对创建选择和 `edit` 选择的拒绝。两条 wire 都针对该字段做了固定：构建产物的 Remote 链路通过真实 HTTP 在 `goals/create` 与 `goals/edit` 上夹带 `autoResume: true`，并断言持久目标仍为 `false`；旧版 `/api` schema 测试断言解析后的负载不含该属性。apiproxy 冷恢复测试断言 `sessions.rename` 以 `maintenance` 恢复、而普通 Remote 查找以 `interactive` 恢复，驱动器在 maintenance 恢复时保持停用续行。
+goal 领域固定了默认值解析、经由 create 与 edit 的往返、跨所有 phase 转换的保留、由回放强制的“仅 edit 可替换”、解码器对缺失或非布尔值的拒绝，以及对版本 `1` 的拒绝。驱动器的测试矩阵通过基于 `dsh-session-persistence-jsonl` 的真实双生命周期序列运行：一个上下文创建并驱动目标、持久化后销毁；一个全新上下文恢复该会话，并且必须在设置标志时重新启用续行、未设置时保持停用、在 fork 谱系上保持停用、在 `allowAutoResume: false` 下保持停用、消耗剩余上限而不是重置上限，并且绝不从 `paused`、`blocked` 或 `complete` 重新启用。工具测试固定了往返、填充值语义、`edit` 之外的拒绝，以及在缺少人类背书时对创建选择和 `edit` 选择的拒绝。两条 wire 都针对该字段做了固定：构建产物的 Remote 链路通过真实 HTTP 在 `goals/create` 与 `goals/edit` 上夹带 `autoResume: true`，并断言持久目标仍为 `false`；旧版 `/api` schema 测试断言解析后的负载不含该属性。apiproxy 冷恢复测试断言 `sessions.rename` 以 `maintenance` 恢复、而普通 Remote 查找以 `interactive` 恢复，驱动器在 maintenance 恢复时保持停用续行。审计事件从两侧固定：自动重新启用后恰好一条 `goal/auto-resumed`，而同一日志中在先的人类 `resume` 之后一条也没有；未设置标志、fork、maintenance、总开关、变更失败以及 paused/blocked/complete 各行则完全没有。
 
-组装证据是 `packages/goal/goal/tests/goal.e2e.ts` 中三个无密钥场景，每个都在一份预先持久化的会话上启动真实应用 bin 与 Loader：设置了标志的目标在没有人类 resume 的情况下继续并耗尽上限、未设置标志的目标保持停用、部署总开关强制停用。ACP goal 快照与所有固定的工具 schema 期望值都已按新载荷字段与工具参数刷新。
+组装证据是 `packages/goal/goal-round-driver/tests/goal-auto-resume.e2e.ts` 中三个无密钥场景，每个都在由 `@deepseek-ai/dsh-goal-session-seed` 播种的持久会话上启动真实应用 bin 与 Loader（该 seeder 与 headless 快照通道共用一个家，因为包不得导入示例模块）：设置了标志的目标在没有人类 resume 的情况下继续并耗尽上限且恰好写出一条审计事件、未设置标志的目标保持停用且没有审计事件、部署总开关强制停用。ACP goal 快照与所有固定的工具 schema 期望值都已按新载荷字段与工具参数刷新。
 
 ## 备选方案
 
 - **直接持久化续行启用状态**：因原领域拒绝它的同一理由而拒绝——续行启用状态回答的是“此进程现在能否继续”，重启不得悄悄重新获得它。`autoResume` 回答的是另一个问题：人类是否预先授权再次询问；驱动器仍必须显式授予续行启用状态。
 - **让驱动器在恢复时自行启用任何 active 目标**：拒绝，因为这会把人类彻底移出决策，并让每一次重开会话都变成一次资源承诺。
 - **fork 谱系也重新启用续行**：拒绝，因为 fork 与父会话共享目标、revision 与 Round 预算；两条谱系继续同一目标会重复工作，并在无人负责的情况下重复消耗同一份上限。
-- **在 `compact` 与 `clear` 边界也重新启用续行**：暂缓，而非拒绝。压缩很可能应当保留自动续行，但那是 compaction seam 的问题，有其自身的失效模式，在此扩大触发条件等于未经测试就发布。
+- **在 `compact` 与 `clear` 边界也重新启用续行**：暂缓，而非拒绝。这两个 source 今天都没有生产方，因此如果将来出现一个，它是否应当保留自动续行是 compaction seam 的问题，有其自身的失效模式；在此扩大触发条件等于对一个尚无人提出的问题未经测试就给出答案。
 - **`update_goal` 使用布尔 `auto_resume`**：拒绝，因为严格 schema 的填充值使 `false` 不可读，编辑目标文本的模型会悄然撤销长期授权。
 - **Remote face 复用 `CreateGoalRequest`，在动词内部检查背书**：拒绝，因为该检查会落在后续动词可能忘记的位置，而无法表达该字段的 Remote face 类型让编解码器本身成为栅栏。
-- **把 resume intent 记录为会话事件**：作为冗余而拒绝——intent 唯一授权的就是一个 Goal Round，而已准入的 Round 本就是持久的 `user/message`。记录 intent 只会新增一个模型不可见的事件，其唯一读者正是刚刚消费掉它的驱动器。
+- **把 resume intent 记录为会话事件**：拒绝；审计应落在决策上，而不是输入上。intent 是进程本地输入，本身不授权任何内容，并由读到它的驱动器消费掉；而它产生的重新启用会写出一次 `resume` 变更，人类同样可能写出——因此由后者携带 `goal/auto-resumed`。这正是 `dsh-approval-auto` 的划分方式：记录裁决结果，而不是产生它的提示词。两侧成立的理由是同一个：回放需要的是改变了会话的结果，而不是进程为何启动。
 - **保持 `GOAL_CHANGE_VERSION` 为 `1`，把缺失的字段读作 `false`**：拒绝，因为在回放边界上静默取默认值会掩盖被截断或来源不明的记录，而预发布姿态倾向于拒绝旧的磁盘格式，而不是保留兼容路径。
 
 ## 结果

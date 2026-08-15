@@ -10,10 +10,10 @@
     - tab "Chat" [selected]
     - tab "Trajectory"
 - group "Command input": /goal Keep the composer context panels aligned
-- 'button "goal Goal created Status: active Objective: Keep the composer context panels aligned Rounds: 0/256 Activation: armed Commands: /goal edit <objective>, /goal pause, /goal clear"':
+- 'button "goal Goal created Status: active Objective: Keep the composer context panels aligned Rounds: 0/256 Activation: armed Auto-resume: off Commands: /goal edit <objective>, /goal pause, /goal auto-resume on, /goal clear"':
   - img
   - img
-  - text: "goal Goal created Status: active Objective: Keep the composer context panels aligned Rounds: 0/256 Activation: armed Commands: /goal edit <objective>, /goal pause, /goal clear"
+  - text: "goal Goal created Status: active Objective: Keep the composer context panels aligned Rounds: 0/256 Activation: armed Auto-resume: off Commands: /goal edit <objective>, /goal pause, /goal auto-resume on, /goal clear"
 - button "Context injection goal":
   - img
   - img

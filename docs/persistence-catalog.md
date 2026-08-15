@@ -452,6 +452,26 @@ Source: [`packages/feedback/command-feedback/src/index.ts:62`](../packages/feedb
 
 ### `goal/*`
 
+<a id="goalauto-resumed--log-only"></a>
+
+#### `goal/auto-resumed` — log-only
+
+```ts persistence-catalog
+/**
+ * This driver re-armed a goal automatically after a session resume, on the
+ * human's durable `autoResume` opt-in rather than a fresh request —
+ * log-only audit (NOT a surface event, carries no `surfaceOp`), appended
+ * exactly once per successful re-arm and marked ignorable because the
+ * `goal/change` resume it accompanies already carries the durable state.
+ * A human-authorized resume, a maintenance resume, a forked lineage, and
+ * every refused or failed re-arm append nothing, so the presence of this
+ * event is what distinguishes automatic continuation from a human one.
+ */
+'goal/auto-resumed': GoalAutoResumedEventData
+```
+
+Source: [`packages/goal/goal-round-driver/src/index.ts:61`](../packages/goal/goal-round-driver/src/index.ts)
+
 <a id="goalchange--log-only"></a>
 
 #### `goal/change` — log-only

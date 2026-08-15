@@ -1,8 +1,11 @@
 /**
- * Shared seeder for the auto-resume scenarios. The snapshot lane and the
- * driver's keyless e2e boot the same composition against the same durable
+ * Shared seeder for the auto-resume scenarios. The headless snapshot lane and
+ * the driver's keyless e2e boot the same composition over the same durable
  * starting point, so the seed has one home and cannot drift between them.
- * @module goal-auto-resume-seed
+ * It lives here rather than beside either scenario because a package must not
+ * import an example module.
+ *
+ * @module @deepseek-ai/dsh-goal-session-seed
  */
 
 import { join } from 'node:path'
@@ -12,12 +15,14 @@ import type { GoalSnapshot } from '@deepseek-ai/dsh-goal'
 import { renderGoalRoundPrompt } from '@deepseek-ai/dsh-goal-round-driver'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import { GOAL_AUTO_RESUME_SESSION } from './resume-goal-agent.ts'
+
+/** The session id every auto-resume scenario seeds before its process starts. */
+export const GOAL_AUTO_RESUME_SESSION = 'goal-auto-resume' as SessionId
 
 /** Durable objective the seeded goal carries. */
-const OBJECTIVE = 'Prove an auto-resuming goal continues after a restart'
+export const GOAL_AUTO_RESUME_OBJECTIVE = 'Prove an auto-resuming goal continues after a restart'
 
 /**
  * Persist one session whose goal already spent its first round, leaving exactly
@@ -34,7 +39,7 @@ export async function seedAutoResumeGoalSession(cwd: string, autoResume: boolean
     const goal: GoalSnapshot = {
       id: GoalId('goal-auto-resume-seed'),
       revision: 1,
-      objective: OBJECTIVE,
+      objective: GOAL_AUTO_RESUME_OBJECTIVE,
       phase: 'active',
       maxGoalRounds: 2,
       autoResume,
@@ -60,8 +65,8 @@ export async function seedAutoResumeGoalSession(cwd: string, autoResume: boolean
         seq: 2,
         time: 12,
         data: createUserMessage({
-          // The package's own renderer, so the seeded round satisfies the
-          // driver's continuation-prompt invariant wherever it is installed.
+          // The driver package's own renderer, so the seeded round satisfies
+          // its continuation-prompt invariant wherever it is installed.
           content: renderGoalRoundPrompt({
             ...goal,
             roundsStarted: 0,

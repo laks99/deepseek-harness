@@ -5,10 +5,29 @@
  * the hand-written fixture/host parallel implementations.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { GoalProjection } from '@deepseek-ai/dsh-goal/client'
 import type { SessionId, WorkspaceId } from '../src/client/api.ts'
 import { RpcId } from '../src/client/api.ts'
 import type { HostFrame, MuxFrame, RpcMessage, RpcRequest } from '../src/client/api.ts'
+import type { FxGoalProjection } from '../src/client/fixture.ts'
 import { FixtureApiClient, createFixtureApi } from '../src/client/fixture.ts'
+
+/**
+ * The fixture mirror with its id read as the host's branded `GoalId`. Branding
+ * is the one accepted divergence: fixture goals are plain strings.
+ */
+type FixtureGoalMirror = Omit<FxGoalProjection, 'goal'> & {
+  goal: Omit<FxGoalProjection['goal'], 'id'> & Pick<GoalProjection['goal'], 'id'>
+}
+
+/**
+ * `true` only while the mirror carries exactly the host projection's members,
+ * so a field added to the durable goal cannot land on the host without also
+ * reaching this fixture.
+ */
+type MirrorsHostGoalProjection = FixtureGoalMirror extends GoalProjection
+  ? (GoalProjection extends FixtureGoalMirror ? true : false)
+  : false
 
 const sid = (id: string): SessionId => id as SessionId
 const req = <P>(payload: P): RpcRequest<P> => ({ rpcId: RpcId(`t-${Math.abs(Math.sin(reqCount++)).toString(36).slice(2, 10)}`), payload })
@@ -1055,12 +1074,21 @@ describe('FixtureApiClient (protocol-level fake carrier)', () => {
       type: string
       data: {
         operation?: string
+        version?: number
+        goal?: Record<string, unknown>
         source?: { kind?: string; round?: number }
       }
     })
     const goalChanges = goalEvents.filter(event => event.type === 'goal/change')
     expect(goalChanges.map(event => event.data.operation))
       .toEqual(['create', 'edit', 'pause', 'resume', 'complete', 'clear'])
+    // The host's strict decoder rejects any other version and any other member
+    // set, so the fixture log is only replayable while both match exactly.
+    expect(new Set(goalChanges.map(event => event.data.version))).toEqual(new Set([2]))
+    expect(goalChanges.filter(event => event.data.goal !== undefined)
+      .map(event => Object.keys(event.data.goal ?? {}).sort().join(',')))
+      .toEqual(Array<string>(5).fill('autoResume,id,maxGoalRounds,objective,phase,revision'))
+    expect(true satisfies MirrorsHostGoalProjection).toBe(true)
     expect(goalEvents.some(event => event.type === 'user/message'
       && event.data.source?.kind === 'goal' && event.data.source.round === 0)).toBe(false)
   })

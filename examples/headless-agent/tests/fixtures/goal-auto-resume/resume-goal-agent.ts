@@ -1,13 +1,10 @@
 /** Test-only Loader plugin that resumes the seeded auto-resume goal session. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { GOAL_AUTO_RESUME_SESSION } from '@deepseek-ai/dsh-goal-session-seed'
 
 export const name = 'resume-goal-agent'
 export const inject = ['agents', 'agentLoop', 'sessionPersistence']
-
-/** The session id the test seeds before the process starts. */
-export const GOAL_AUTO_RESUME_SESSION = 'goal-auto-resume' as SessionId
 
 /**
  * Resume the seeded session and bind its handle to this fixture's lifetime.

@@ -1152,6 +1152,13 @@ describe('auto-resume re-arming across a session lifecycle', () => {
       : [])
   }
 
+  /** Every automatic re-arm audited on one session log, with its log position. */
+  function autoResumeAudits(agent: Agent): { index: number; ignorable: boolean; data: unknown }[] {
+    return agent.session.events.flatMap((event, index) => event.type === 'goal/auto-resumed'
+      ? [{ index, ignorable: event.ignorable === true, data: event.data }]
+      : [])
+  }
+
   it('re-arms a flagged active goal on resume and continues with no human input', async () => {
     const seeded = await persistedGoalSession({ autoResume: true, maxGoalRounds: 2 })
     const resumed = await resumeInto(seeded)
@@ -1168,6 +1175,20 @@ describe('auto-resume re-arming across a session lifecycle', () => {
       : [])
     expect(operations.slice(0, 5)).toEqual(['create', 'block', 'edit', 'resume', 'resume'])
     expect(requestText(resumed.adapter.requests[0]!)).toContain('Round: 2/2')
+    // The audit event separates the automatic re-arm from the human `resume`
+    // that seeded the persisted log: exactly one, and only after that one.
+    const resumes = resumed.agent.session.events.flatMap((event, index) => event.type === 'goal/change'
+      && (event.data as { operation: string }).operation === 'resume'
+      ? [{ index, revision: (event.data as { goal: { revision: number } }).goal.revision }]
+      : [])
+    expect(resumes).toHaveLength(2)
+    const audits = autoResumeAudits(resumed.agent)
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({
+      ignorable: true,
+      data: { goalId: goal!.id, revision: resumes[1]!.revision, round: 2, roundsRemaining: 0 },
+    })
+    expect(audits[0]!.index).toBeGreaterThan(resumes[0]!.index)
   })
 
   it('leaves an unflagged goal disarmed on resume', async () => {
@@ -1180,6 +1201,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(admittedRounds(resumed.agent)).toEqual([1])
     expect(resumed.adapter.requests).toHaveLength(0)
+    expect(autoResumeAudits(resumed.agent)).toEqual([])
   })
 
   it('never re-arms a forked lineage even when the flag is set', async () => {
@@ -1195,6 +1217,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     })
     expect(admittedRounds(resumed.agent)).toEqual([1])
     expect(resumed.adapter.requests).toHaveLength(0)
+    expect(autoResumeAudits(resumed.agent)).toEqual([])
   })
 
   it('leaves a maintenance resume disarmed so metadata work spends no rounds', async () => {
@@ -1209,6 +1232,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     })
     expect(admittedRounds(resumed.agent)).toEqual([1])
     expect(resumed.adapter.requests).toHaveLength(0)
+    expect(autoResumeAudits(resumed.agent)).toEqual([])
   })
 
   it('honors the deployment kill-switch and keeps every resumed goal disarmed', async () => {
@@ -1219,6 +1243,7 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({ phase: 'active', activation: 'disarmed' })
     expect(admittedRounds(resumed.agent)).toEqual([1])
     expect(resumed.adapter.requests).toHaveLength(0)
+    expect(autoResumeAudits(resumed.agent)).toEqual([])
   })
 
   it('counts resumed continuation against the durable cap rather than resetting it', async () => {
@@ -1264,6 +1289,8 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     expect(ctx.goals.get(handle.agent)).toMatchObject({ phase: 'active', activation: 'disarmed' })
     expect(admittedRounds(handle.agent)).toEqual([1])
     expect(adapter.requests).toHaveLength(0)
+    // A failed re-arm audits nothing: the event records a re-arm that happened.
+    expect(autoResumeAudits(handle.agent)).toEqual([])
   })
 
   it('defaults direct-apply composition to permitting auto-resume', async () => {
@@ -1297,5 +1324,6 @@ describe('auto-resume re-arming across a session lifecycle', () => {
     expect(resumed.ctx.goals.get(resumed.agent)).toMatchObject({ phase, activation: 'disarmed' })
     expect(admittedRounds(resumed.agent)).toEqual([1])
     expect(resumed.adapter.requests).toHaveLength(0)
+    expect(autoResumeAudits(resumed.agent)).toEqual([])
   })
 })

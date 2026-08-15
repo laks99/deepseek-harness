@@ -34,6 +34,34 @@ export const Config: z<Config> = z.object({
   allowAutoResume: z.boolean().default(true),
 })
 
+/** Exactly one automatic re-arm, as recorded in the session log. */
+export interface GoalAutoResumedEventData {
+  /** The goal whose standing `autoResume` authorization was spent. */
+  readonly goalId: GoalRef['id']
+  /** Revision written by the automatic `resume` mutation. */
+  readonly revision: number
+  /** Goal round this re-arm authorizes. */
+  readonly round: number
+  /** Rounds still inside `maxGoalRounds` once this one is admitted. */
+  readonly roundsRemaining: number
+}
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /**
+     * This driver re-armed a goal automatically after a session resume, on the
+     * human's durable `autoResume` opt-in rather than a fresh request —
+     * log-only audit (NOT a surface event, carries no `surfaceOp`), appended
+     * exactly once per successful re-arm and marked ignorable because the
+     * `goal/change` resume it accompanies already carries the durable state.
+     * A human-authorized resume, a maintenance resume, a forked lineage, and
+     * every refused or failed re-arm append nothing, so the presence of this
+     * event is what distinguishes automatic continuation from a human one.
+     */
+    'goal/auto-resumed': GoalAutoResumedEventData
+  }
+}
+
 /** Identity reserved before a goal continuation enters the agent inbox. */
 interface RoundIdentity {
   readonly goalId: GoalRef['id']
@@ -142,14 +170,22 @@ export function apply(ctx: Context, config: Config = {}): void {
    * the human's durable `autoResume` opt-in on an active goal with capacity;
    * a forked lineage never inherits it, because two lineages continuing one
    * objective duplicate work. Re-arming commits a durable `resume` mutation,
-   * so the reactivation is reconstructable from the log like a human resume.
+   * so the reactivation is reconstructable from the log like a human resume,
+   * and one `goal/auto-resumed` audit event records that no human asked.
    */
   function reArm(state: DriverState, goal: GoalView): boolean {
     if (!allowAutoResume || !goal.autoResume || goal.phase !== 'active'
       || goal.activation === 'armed' || goal.roundsStarted >= goal.maxGoalRounds
       || state.agent.session.header.parentSession !== undefined) return false
     try {
-      ctx.goals.resume(state.agent, goalRef(goal))
+      const resumed = ctx.goals.resume(state.agent, goalRef(goal))
+      const round = resumed.roundsStarted + 1
+      state.agent.session.append('goal/auto-resumed', {
+        goalId: resumed.id,
+        revision: resumed.revision,
+        round,
+        roundsRemaining: resumed.maxGoalRounds - round,
+      }, { ignorable: true })
       return true
     } catch (error: unknown) {
       ctx.logger.warn(`goal-round-driver: could not auto-resume agent "${state.agent.id}": ${renderThrown(error)}`)

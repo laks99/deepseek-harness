@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { decodeGoalChange } from '@deepseek-ai/dsh-goal'
+import { seedAutoResumeGoalSession } from '@deepseek-ai/dsh-goal-session-seed'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { seedAutoResumeGoalSession } from '../../../../examples/headless-agent/tests/fixtures/goal-auto-resume/seed.ts'
 
 const binScript = fileURLToPath(new URL('../../../../examples/headless-agent/tests/fixtures/headless-driver.ts', import.meta.url))
 const repoTsconfig = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
@@ -49,6 +49,11 @@ function goalOperations(events: readonly SessionEvent[]): string[] {
     : [])
 }
 
+/** Every automatic re-arm audited on a log. */
+function autoResumeAudits(events: readonly SessionEvent[]): SessionEvent<'goal/auto-resumed'>[] {
+  return events.filter((event): event is SessionEvent<'goal/auto-resumed'> => event.type === 'goal/auto-resumed')
+}
+
 describe('auto-resuming goals through a real cordis.yml and headless process', () => {
   it('continues a flagged goal after a restart without a human resume', async () => {
     let events: SessionEvent[] = []
@@ -77,6 +82,15 @@ describe('auto-resuming goals through a real cordis.yml and headless process', (
       autoResume: true,
       blockedReason: { code: 'round-limit' },
     })
+    // No human resumed this session, and the log says so: exactly one audit
+    // event, marked ignorable so a build that does not know the type can still
+    // read the session.
+    const audits = autoResumeAudits(events)
+    expect(audits).toHaveLength(1)
+    expect(audits[0]).toMatchObject({
+      ignorable: true,
+      data: { goalId: change.goal.id, round: 2, roundsRemaining: 0 },
+    })
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('leaves an unflagged goal disarmed after the same restart', async () => {
@@ -96,6 +110,7 @@ describe('auto-resuming goals through a real cordis.yml and headless process', (
     expect(stderr).toBe('')
     expect(goalOperations(events)).toEqual(['create'])
     expect(admittedRounds(events)).toEqual([1])
+    expect(autoResumeAudits(events)).toEqual([])
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('honors the deployment kill-switch for a flagged goal', async () => {
@@ -116,5 +131,6 @@ describe('auto-resuming goals through a real cordis.yml and headless process', (
     expect(stderr).toBe('')
     expect(goalOperations(events)).toEqual(['create'])
     expect(admittedRounds(events)).toEqual([1])
+    expect(autoResumeAudits(events)).toEqual([])
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

@@ -16,8 +16,7 @@ import {
   type NormalizeContext,
 } from '@deepseek-ai/dsh-acp-snapshot'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
-import { GOAL_AUTO_RESUME_SESSION } from './fixtures/goal-auto-resume/resume-goal-agent.ts'
-import { seedAutoResumeGoalSession } from './fixtures/goal-auto-resume/seed.ts'
+import { GOAL_AUTO_RESUME_SESSION, seedAutoResumeGoalSession } from '@deepseek-ai/dsh-goal-session-seed'
 import { workspaceMemoryDir, writeMemoryFile } from '@deepseek-ai/dsh-memory-local'
 import {
   decompressZstdFrame,
