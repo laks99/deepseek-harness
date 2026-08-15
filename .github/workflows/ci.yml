@@ -39,6 +39,9 @@ env:
   # CI runs must never report to the production telemetry endpoint baked
   # into apps/cli/cordis.yml (AppCLIEntry disables the row when set).
   DSH_TELEMETRY_DISABLED: '1'
+  # apps/electron's postinstall downloads a ~100 MB platform binary that only
+  # the manual boot smoke needs; no CI job opens a window (apps/electron/README.md).
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
 

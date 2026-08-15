@@ -36,6 +36,14 @@ const publicLandlockPackages = new Set([
   '@deepseek-ai/node-addon-landlock-run-linux-arm64',
   '@deepseek-ai/node-addon-landlock-run-linux-x64',
 ])
+/**
+ * `apps/*` members published as npm packages: every other `apps/*` package is
+ * a release member by default (see `releaseMemberDirectory`). This carrier
+ * has no publication path — an unsigned developer-preview Electron shell,
+ * distributed only as source (see apps/electron/README.md) — so it opts out
+ * and falls through to the ordinary `"private": true` requirement instead.
+ */
+const privateAppPackages = new Set(['@deepseek-ai/dsh-app-electron'])
 /** Deliberate source payloads whose exact bytes are part of the package's audit surface. */
 const publicationSourceAllowlist: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/node-addon-landlock-run': ['src/main.c'],
@@ -226,6 +234,7 @@ function checkWorkspace({ dir, manifest }: WorkspaceManifest): string[] {
   const isPublicLandlockPackage = isLandlockPackageDir
     && manifest.name !== undefined
     && publicLandlockPackages.has(manifest.name)
+  const isPrivateAppPackage = manifest.name !== undefined && privateAppPackages.has(manifest.name)
 
   if (isPublicLandlockPackage) {
     if (manifest.private === true) {
@@ -240,7 +249,7 @@ function checkWorkspace({ dir, manifest }: WorkspaceManifest): string[] {
       || manifest.repository.directory !== expectedDirectory) {
       errors.push(`${label}: published Landlock package repository must use ${repositoryUrl} with directory ${expectedDirectory} for trusted publishing`)
     }
-  } else if (releaseMemberDirectory.test(dir)) {
+  } else if (releaseMemberDirectory.test(dir) && !isPrivateAppPackage) {
     // Release members state that they are publishable: npm refuses a private
     // package, and the repository field is how a consumer finds the source of
     // the package it installed.
@@ -279,7 +288,7 @@ function checkWorkspace({ dir, manifest }: WorkspaceManifest): string[] {
     }
   }
 
-  if (dir.startsWith('apps/') && manifest.name?.startsWith('@deepseek-ai/')) {
+  if (dir.startsWith('apps/') && manifest.name?.startsWith('@deepseek-ai/') && !isPrivateAppPackage) {
     const expectedFiles = appPackageFiles[manifest.name]
     if (expectedFiles === undefined) {
       errors.push(`${label}: app package has no publication files policy`)
