@@ -60,6 +60,7 @@ import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
+import * as ToolGithub from '@deepseek-ai/dsh-tool-github'
 import VmWorkflowEngine from '@deepseek-ai/dsh-workflow-worker-thread'
 import * as ToolRalph from '@deepseek-ai/dsh-tool-ralph'
 import * as ToolWorkflow from '@deepseek-ai/dsh-tool-workflow'
@@ -533,6 +534,23 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(VmWorkflowEngine, { provider: 'mock' })
       await ctx.plugin(ToolWorkflow)
     },
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-github',
+    dir: 'tool-github',
+    source: 'packages/github/tool-github/src/index.ts',
+    requires: ['ctx.tools', 'ctx.subprocess', 'ctx.systemPrompt'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      // The tools inject `subprocess` (they spawn the host `gh` CLI through the
+      // seam); registration never spawns and never probes for `gh`, so the real
+      // local service is inert here and the schemas do not depend on whether
+      // `gh` is installed.
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(ToolGithub)
+    },
+    note:
+      'The four gh_pr_* tools wrap the host `gh` CLI for the pull-request lifecycle. `gh` is resolved on PATH per call, never probed at load, so the schemas are identical on a host without it and a call there fails with GH_NOT_INSTALLED. gh_pr_create and gh_pr_comment publish to GitHub: the package registers a `tools/pre-execute` listener that asks for approval before either runs, with no config to disable it, and the base bundle ships the whole row `disabled: true` so the outward-facing surface is opt-in. A model argument cannot become a gh option: the pull-request target follows an option terminator and any command-line value starting with `-` is refused.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-web',

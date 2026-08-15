@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_gh_absent", "name": "gh_pr_view", "argumentsDelta": "{\"pr\":42}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_gh_absent", "name": "gh_pr_view", "arguments": "{\"pr\":42}" } },
+      { "type": "usage", "usage": { "inputTokens": 18, "outputTokens": 5 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "GH MISSING" },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "GH MISSING" } },
+      { "type": "usage", "usage": { "inputTokens": 25, "outputTokens": 3 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

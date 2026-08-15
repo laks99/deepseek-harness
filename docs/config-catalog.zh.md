@@ -2431,6 +2431,40 @@ export interface Config {
 
 来源：[`packages/fs/tool-fs-search/src/index.ts:73`](../packages/fs/tool-fs-search/src/index.ts)
 
+<a id="deepseek-aidsh-tool-github"></a>
+
+## `@deepseek-ai/dsh-tool-github`
+
+需要：`tools` · `subprocess` · `systemPrompt`
+
+```ts config-catalog
+/** Plugin config: the diff cap, process budgets, and the outward-action gate. */
+export interface Config {
+  /**
+   * Cap in bytes on one `gh_pr_diff` result. The head is kept and a notice
+   * naming this field is appended when the diff is cut.
+   */
+  maxDiffBytes?: number
+  /**
+   * Cooperative tool-call timeout budget (ms) on all four tools, enforced by
+   * `@deepseek-ai/dsh-tool-call-timeout-policy` through `exec.signal`.
+   */
+  timeoutMs?: number
+  /** Terminate-escalation grace (ms) handed to the subprocess seam, bounded by `MAX_TIMER_DELAY_MS`. */
+  graceMs?: number
+  /** Cap in bytes on the retained stderr tail quoted in `GH_FAILED` messages. */
+  stderrMaxBytes?: number
+  /**
+   * Cap in bytes on a model-authored pull-request or comment body. The body
+   * reaches `gh` on stdin, so this bounds what one call publishes rather than
+   * the argument vector.
+   */
+  maxBodyBytes?: number
+}
+```
+
+来源：[`packages/github/tool-github/src/index.ts:78`](../packages/github/tool-github/src/index.ts)
+
 <a id="deepseek-aidsh-tool-goal"></a>
 
 ## `@deepseek-ai/dsh-tool-goal`

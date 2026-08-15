@@ -1,5 +1,6 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +46,15 @@ const credentialsConfigPath = fileURLToPath(new URL('../credentials.cordis.snaps
 const invalidCredentialScenarioDir = join(snapshotsDir, 'invalid-credential')
 const ralphScenarioDir = join(snapshotsDir, 'ralph-loop')
 const ralphConfigPath = fileURLToPath(new URL('../ralph.cordis.snapshot.yml', import.meta.url))
+// The GitHub scenarios drive a POSIX shell stand-in for `gh`, so they replay
+// on macOS/Linux only; the tools' own behavior is pinned by the package's unit
+// suite on every platform.
+const runsGithubScenario = process.platform !== 'win32'
+const itGithub = it.skipIf(!runsGithubScenario)
+const githubScenarioDir = join(snapshotsDir, 'github-tools')
+const githubMissingScenarioDir = join(snapshotsDir, 'github-missing-gh')
+const githubConfigPath = fileURLToPath(new URL('../github.cordis.snapshot.yml', import.meta.url))
+const fakeGhPath = fileURLToPath(new URL('./fixtures/fake-gh/gh', import.meta.url))
 const settlementScenarioDir = join(snapshotsDir, 'subagent-settlement')
 const settlementConfigPath = fileURLToPath(new URL('../subagent-settlement.cordis.snapshot.yml', import.meta.url))
 const startupFailureConfigPath = fileURLToPath(new URL('./fixtures/startup-activation-error/cordis.yml', import.meta.url))
@@ -900,5 +910,99 @@ describe('headless stream-json snapshots', () => {
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(ptyStreamExpected, normalized)
     expect(normalized).toBe(await readFile(ptyStreamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  itGithub('replays the gh-backed pull-request tools through the one-shot app', async () => {
+    const prompt = await scenarioPrompt(githubScenarioDir, 'github-tools')
+    const streamExpected = join(githubScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    await chmod(fakeGhPath, 0o755)
+    const result = await runLoaderSmoke({
+      label: 'github pull-request tools headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-github-tools-',
+      binScript,
+      libBinScript: binScript,
+      configPath: githubConfigPath,
+      binArgs: [githubConfigPath, prompt],
+      tsconfigPath,
+      env: {
+        DSH_SNAPSHOT: 'replay',
+        DSH_SNAPSHOT_FILE: join(githubScenarioDir, 'session.jsonl'),
+        DSH_SNAPSHOT_OVERRIDE: join(githubScenarioDir, 'replay.override.json'),
+        // The stand-in `gh` goes first so the tools resolve it exactly as they
+        // resolve a real one — through the subprocess seam's PATH lookup.
+        PATH: `${dirname(fakeGhPath)}${delimiter}${process.env.PATH ?? ''}`,
+        NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+      },
+      prepare: (cwd) => { runCwd = cwd },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        const records = parseJsonl(logs[0]?.content ?? '')
+        expect(records.filter(record => record.type === 'tool/call')
+          .map(record => (record.data as JsonObject | undefined)?.name))
+          .toEqual(['gh_pr_view', 'gh_pr_diff', 'gh_pr_create'])
+        const resultText = (record: JsonObject): string => JSON.stringify(record.data)
+        const results = records.filter(record => record.type === 'tool/result')
+        expect(results).toHaveLength(3)
+        // The read pair succeeds through the real spawn; only the outward call
+        // fails, and as a DENIAL rather than a gh failure — this composition
+        // mounts no approval channel, so the ask cannot be answered.
+        expect(resultText(results[0] as JsonObject)).toContain('feat/github-tools -> master')
+        expect(resultText(results[1] as JsonObject)).toContain('Diff truncated at the maxDiffBytes cap of 64 bytes')
+        expect(resultText(results[2] as JsonObject))
+          .toContain('gh_pr_create publishes a new pull request to GitHub')
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) await writeFile(streamExpected, normalized)
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  itGithub('reports the install remediation when gh is not on PATH', async () => {
+    const prompt = await scenarioPrompt(githubMissingScenarioDir, 'github-missing-gh')
+    const streamExpected = join(githubMissingScenarioDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    // An empty directory this scenario owns and removes, so a stale one can
+    // never leak a `gh` into the run that is supposed to find none.
+    const emptyPathDir = await mkdtemp(join(tmpdir(), 'dsh-snapshot-empty-path-'))
+    try {
+      const result = await runLoaderSmoke({
+        label: 'github missing-gh headless stream-json snapshot',
+        tempDirPrefix: 'headless-snapshot-github-missing-',
+        binScript,
+        libBinScript: binScript,
+        configPath: githubConfigPath,
+        binArgs: [githubConfigPath, prompt],
+        tsconfigPath,
+        env: {
+          DSH_SNAPSHOT: 'replay',
+          DSH_SNAPSHOT_FILE: join(githubMissingScenarioDir, 'session.jsonl'),
+          DSH_SNAPSHOT_OVERRIDE: join(githubMissingScenarioDir, 'replay.override.json'),
+          // An empty PATH is what a host without `gh` looks like to the seam's
+          // lookup; the child itself is launched from an absolute Node path.
+          PATH: emptyPathDir,
+          NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+        },
+        prepare: (cwd) => { runCwd = cwd },
+        inspect: async (cwd) => {
+          const logs = await persistedLogs(cwd)
+          const records = parseJsonl(logs[0]?.content ?? '')
+          const failures = records.filter(record => record.type === 'tool/result'
+            && (record.data as JsonObject | undefined)?.error !== undefined)
+          expect(failures).toHaveLength(1)
+          expect((failures[0]?.data as JsonObject | undefined)?.error).toMatchObject({ code: 'GH_NOT_INSTALLED' })
+        },
+      })
+
+      expect(result.stderr).toBe('')
+      const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+      if (refreshing) await writeFile(streamExpected, normalized)
+      expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+    } finally {
+      await rm(emptyPathDir, { recursive: true, force: true })
+    }
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

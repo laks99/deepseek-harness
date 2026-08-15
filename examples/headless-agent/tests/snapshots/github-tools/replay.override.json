@@ -1,0 +1,42 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_gh_view", "name": "gh_pr_view", "argumentsDelta": "{\"pr\":42}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_gh_view", "name": "gh_pr_view", "arguments": "{\"pr\":42}" } },
+      { "type": "usage", "usage": { "inputTokens": 18, "outputTokens": 5 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_gh_diff", "name": "gh_pr_diff", "argumentsDelta": "{\"pr\":42}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_gh_diff", "name": "gh_pr_diff", "arguments": "{\"pr\":42}" } },
+      { "type": "usage", "usage": { "inputTokens": 24, "outputTokens": 5 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_gh_create", "name": "gh_pr_create", "argumentsDelta": "{\"title\":\"Add the gh-backed pull-request tools\",\"body\":\"Wraps the gh CLI.\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_gh_create", "name": "gh_pr_create", "arguments": "{\"title\":\"Add the gh-backed pull-request tools\",\"body\":\"Wraps the gh CLI.\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 31, "outputTokens": 9 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "GH DONE" },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "GH DONE" } },
+      { "type": "usage", "usage": { "inputTokens": 38, "outputTokens": 2 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]
