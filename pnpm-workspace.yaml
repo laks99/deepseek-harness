@@ -40,6 +40,10 @@ peerDependencyRules:
 allowBuilds:
   esbuild: true
   lefthook: true
+  # apps/electron's dev shell: downloads the prebuilt Electron binary for the
+  # host platform. Needed for `pnpm run demo:mac` to launch a real window;
+  # typecheck and the apps/electron/src unit tests do not depend on it.
+  electron: true
   # Cross-platform boundary for the persistent PTY backend, including ConPTY on Windows.
   node-pty: true
   # Pulled in by @earendil-works/pi-ai (optional LLM API backend). pnpm lists

@@ -1,26 +1,15 @@
 /**
  * Verify a release family's version baseline, and — when publishing — that the
- * run comes from the family's tag and its members are publishable.
+ * run comes from the family's tag.
  *
- * Publication happens only from GitHub Actions, so the tag and publishability
- * checks are gates on the workflow, not advisory local warnings
+ * Publication happens only from GitHub Actions, so the tag check is a gate on
+ * the workflow, not an advisory local warning
  * ([rationale](../../.agents/notes/implemented/process/2026-08-10-npm-release-sequences.md)).
  */
 
 import { parseArgs } from 'node:util'
 import { isEntry } from './process.ts'
 import { releaseFamily, type ReleaseFamily, type ReleaseMember } from './families.ts'
-
-/**
- * Assert every member may be published: npm refuses a `private` package.
- * @param members - the family's members.
- */
-function verifyPublishable(members: readonly ReleaseMember[]): void {
-  const priv = members.filter(member => member.manifest.private === true)
-  if (priv.length > 0) {
-    throw new Error(`publishing requires removing "private": true from:\n${priv.map(member => member.directory).join('\n')}`)
-  }
-}
 
 /**
  * Assert the workflow runs from a tag this family publishes from, and that the
@@ -57,10 +46,10 @@ function main(): void {
   family.verifyVersions(members)
 
   const publishing = process.env.RELEASE_PUBLISH === 'true'
-  if (publishing) {
-    verifyPublishable(members)
-    verifyTag(family, members, process.env.GITHUB_REF ?? '')
-  }
+  // Publishability needs no check here: `members()` drops every private
+  // manifest, and `check-workspace-constraints.ts` is what fails loudly when a
+  // package that should be a release member declares `"private": true`.
+  if (publishing) verifyTag(family, members, process.env.GITHUB_REF ?? '')
 
   const versions = [...new Set(members.map(member => member.version))]
   const summary = versions.length === 1 ? versions[0] : `${String(versions.length)} versions`

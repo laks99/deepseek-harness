@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "main.ts",
+    "src",
+    "tests"
+  ],
+  "references": [
+    { "path": "../../packages/util/home-paths" }
+  ]
+}
