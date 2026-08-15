@@ -389,6 +389,23 @@ export interface SurfaceIntent {
 }
 
 /**
+ * Envelope options for a log-only {@link Session.append}, the counterpart of
+ * {@link SurfaceIntent} on non-{@link SurfaceEventType} events. Optional in
+ * full: an appended log event is required-on-read unless its producer says
+ * otherwise.
+ */
+export interface LogIntent {
+  /**
+   * Sets {@link SessionEvent.ignorable} on the appended event. A producer marks
+   * `true` only for a purely informational record — an audit line, a
+   * diagnostic — whose loss cannot change how the rest of the log reconstructs,
+   * because the marker is what lets a build that does not know the event type
+   * read the log at all instead of refusing it.
+   */
+  ignorable?: true
+}
+
+/**
  * One immutable entry in the session log.
  *
  * A proper discriminated union over `type` (not independent `type`/`data`

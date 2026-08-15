@@ -1,0 +1,32 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_write_env", "name": "write", "argumentsDelta": "{\"file_path\":\".env\",\"content\":\"API_KEY=abc\\n\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_write_env", "name": "write", "arguments": "{\"file_path\":\".env\",\"content\":\"API_KEY=abc\\n\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 18, "outputTokens": 7 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_write_notes", "name": "write", "argumentsDelta": "{\"file_path\":\"notes.txt\",\"content\":\"API_KEY=abc\\n\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_write_notes", "name": "write", "arguments": "{\"file_path\":\"notes.txt\",\"content\":\"API_KEY=abc\\n\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 26, "outputTokens": 7 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "The .env write was refused by policy; notes.txt was written." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "The .env write was refused by policy; notes.txt was written." } },
+      { "type": "usage", "usage": { "inputTokens": 34, "outputTokens": 12 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

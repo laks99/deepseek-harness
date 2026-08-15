@@ -22,6 +22,7 @@ A shipping web-tool deployment sets the provider backstop above the tool budget,
 - Follows only **same-origin** redirects; a cross-origin redirect fails with `WEB_REDIRECT_BLOCKED`, requiring a fresh tool call (the model of Claude Code's WebFetch).
 - Sends an explicit product `User-Agent`, never a browser disguise.
 - Rejects unsupported (e.g. binary) content types with `WEB_UNSUPPORTED_CONTENT_TYPE`.
+- Refuses a **private-network** target by default: every hop's hostname is resolved and every resolved address (v4 and v6, including v4-mapped v6) is checked before the connection is pinned to it, so a DNS answer that changes after the check cannot reach a target the check already refused; a blocked target fails with `PRIVATE_NETWORK_BLOCKED`, and each redirect hop re-validates independently.
 
 ## Config
 
@@ -33,6 +34,7 @@ A shipping web-tool deployment sets the provider backstop above the tool budget,
 | `timeoutMs` | `30_000` | Fetch timeout within Node's timer range — a resource backstop for direct `ctx.web.fetch()` callers, not the model-facing tool-call budget (that is `dsh-tool-call-timeout-policy`). |
 | `maxRedirects` | `5` | Maximum same-origin redirect hops (`0` follows none). |
 | `userAgent` | `deepseek-harness/…` | `User-Agent` header. |
+| `allowPrivateNetwork` | `false` | Allow a fetch target that resolves to a private, loopback, link-local, CGNAT, unique-local, or multicast address. |
 
 The numeric limits are validated at plugin construction: every cap except `maxRedirects` must be a positive finite number, and `maxRedirects` must be a non-negative integer. An invalid value throws rather than silently constructing a provider with nonsensical limits.
 
@@ -46,6 +48,6 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 
 ## Known Limitations and Deferred Work
 
-- **SSRF / private-network protection is deferred** — no blocking of private, loopback, link-local, multicast, or otherwise non-public destinations, no DNS-resolve-then-validate, no per-hop re-validation (see [the web capability seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)). Until it lands, this provider is an SSRF primitive and **must not be enabled** in a deployment that can reach sensitive internal network targets.
+- **The private-network guard covers a fixed range list, not the full IANA special-purpose registry** — loopback, "this network" (`0.0.0.0/8`), RFC1918, link-local, CGNAT (RFC 6598), unique-local, and multicast, plus the IPv6 forms that can carry an arbitrary IPv4 target: v4-mapped (`::ffff:a.b.c.d`, matched against the IPv4 rules by `BlockList` itself), v4-compatible (`::/96`), 6to4 (`2002::/16`), and Teredo (`2001::/32`). NAT64 (`64:ff9b::/96`) is deliberately not blocked, because it is how a v6-only network reaches ordinary public IPv4 sites; documentation and benchmarking ranges are not blocked either (see [the web capability seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)). It has no proxy-hop policy and no per-domain allowlist — a deployment needing either enforces it outside this provider.
 - **Only textual content decodes** — html/xhtml and `text/*`-plus-JSON/XML families; a missing `Content-Type` or any binary type throws `WEB_UNSUPPORTED_CONTENT_TYPE`, and text-extractable PDF decoding is named deferred work.
 - **Charset comes only from the `Content-Type` header** (UTF-8 default) — an HTML `<meta charset>` declaration is ignored, and a declared-but-unrecognized charset label throws rather than falling back.

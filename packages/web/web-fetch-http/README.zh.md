@@ -22,6 +22,7 @@
 - 只跟随**同源**重定向；跨源重定向以 `WEB_REDIRECT_BLOCKED` 失败，要求发起新的工具调用（沿用 Claude Code 的 WebFetch 模式）。
 - 发送显式的产品 `User-Agent`，绝不伪装成浏览器。
 - 不受支持的内容类型（例如二进制）以 `WEB_UNSUPPORTED_CONTENT_TYPE` 拒绝。
+- 默认拒绝**私有网络**目标：每一跳的主机名都会被解析，且每个解析出的地址（v4 与 v6，包括 v4-mapped v6）都会在连接被钉定到该地址之前完成检查，因此校验之后发生变化的 DNS 应答无法到达已被拒绝的目标；被拒绝的目标以 `PRIVATE_NETWORK_BLOCKED` 失败，且每个重定向跳都会独立重新校验。
 
 ## 配置
 
@@ -33,6 +34,7 @@
 | `timeoutMs` | `30_000` | Node 定时器范围内的抓取超时：直接 `ctx.web.fetch()` 调用方的资源兜底，而非面向模型的工具调用预算（后者属于 `dsh-tool-call-timeout-policy`）。 |
 | `maxRedirects` | `5` | 同源重定向最大跳数（`0` 表示完全不跟随）。 |
 | `userAgent` | `deepseek-harness/…` | `User-Agent` 标头。 |
+| `allowPrivateNetwork` | `false` | 允许抓取目标解析到私有、loopback、link-local、CGNAT、unique-local 或 multicast 地址。 |
 
 数值限制会在插件构造时验证：除 `maxRedirects` 外，每个上限都必须是正的有限数；`maxRedirects` 必须是非负整数。无效值会抛出异常，不会静默构造限制荒谬的提供方。
 
@@ -46,6 +48,6 @@
 
 ## 已知限制与暂缓事项
 
-- **SSRF／私有网络防护暂缓**：不会阻止私有、loopback、link-local、multicast 或其他非公开目标，也不进行 DNS 解析后验证或逐跳重新验证（见 [web 能力 seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)）。在此功能落地前，该提供方是 SSRF 原语；能够访问敏感内部网络目标的部署**禁止启用它**。
+- **私有网络防护只覆盖一份固定的地址范围列表，并非完整的 IANA 特殊用途注册表**：loopback、"本网络"（`0.0.0.0/8`）、RFC1918、link-local、CGNAT（RFC 6598）、unique-local 与 multicast，外加那些可携带任意 IPv4 目标的 IPv6 形式：v4-mapped（`::ffff:a.b.c.d`，由 `BlockList` 自身按 IPv4 规则匹配）、v4-compatible（`::/96`）、6to4（`2002::/16`）与 Teredo（`2001::/32`）。NAT64（`64:ff9b::/96`）刻意不予阻止，因为它正是纯 v6 网络访问普通公网 IPv4 站点的方式；文档与基准测试地址范围同样不受阻止（见 [web 能力 seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.md)）。它没有代理跳策略，也没有按域名的白名单；有此需求的部署应在该提供方之外自行强制执行。
 - **只解码文本内容**：包括 html/xhtml 与 `text/*` 加 JSON/XML 家族；缺少 `Content-Type` 或任何二进制类型都会抛出 `WEB_UNSUPPORTED_CONTENT_TYPE`，可提取文本的 PDF 解码属于明确的暂缓工作。
 - **charset 只来自 `Content-Type` 标头**（默认为 UTF-8）：HTML `<meta charset>` 声明会被忽略；声明但无法识别的 charset 标签会抛出异常，而非回退。

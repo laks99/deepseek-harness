@@ -1,0 +1,20 @@
+# The web-fetch composition with the private-network guard left at its DEFAULT
+# setting: `allowPrivateNetwork` is absent, so the provider refuses a loopback
+# target. The same stack as web.cordis.yml minus the fixture server — the guard
+# classifies and refuses before opening a connection, so nothing has to be
+# listening, and the sibling web-fetch scenario owns that fixed port while
+# replay runs the two concurrently.
+- id: base
+  name: '@deepseek-ai/cordis-plugin-include'
+  config:
+    path: ./cordis.yml
+    patches:
+      - insert:
+          - id: web
+            name: '@deepseek-ai/dsh-web'
+          - id: web-fetch-http
+            name: '@deepseek-ai/dsh-web-fetch-http'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              search: false
