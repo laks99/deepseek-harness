@@ -404,7 +404,7 @@ describe('goal tool state transitions', () => {
     let turn = openTurn(root, { kind: 'user' })
     const created = ctx.goals.create(root.agent, { objective: 'continue later' })
     closeTurn(root, turn)
-    agentEvents(ctx, root.agent).emit('agent/session-start', { source: 'resume' })
+    agentEvents(ctx, root.agent).emit('agent/session-start', { source: 'resume', intent: 'interactive' })
     expect(ctx.goals.get(root.agent)?.activation).toBe('disarmed')
     turn = openTurn(root, { kind: 'user' }, '继续')
     const resumed = await execute(ctx, 'update_goal', {
@@ -608,5 +608,100 @@ describe('goal tool state transitions', () => {
     })
     expect(blocked.concludesTurn).toBeUndefined()
     expect(blocked.additionalContexts).toBeUndefined()
+  })
+})
+
+describe('auto-resume opt-in through the model-facing tools', () => {
+  it('creates a goal whose durable auto-resume flag defaults off and reads back through get_goal', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+
+    const defaulted = await execute(ctx, 'create_goal', { objective: 'plain goal' }, root.agent)
+    expect(resultGoal(defaulted)).toMatchObject({ autoResume: false })
+    expect(resultGoal(await execute(ctx, 'get_goal', {}, root.agent))).toMatchObject({ autoResume: false })
+  })
+
+  it('records a human-attested creation opt-in', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+
+    const created = await execute(
+      ctx,
+      'create_goal',
+      { objective: 'long-horizon goal', auto_resume: true },
+      root.agent,
+    )
+    expect(resultGoal(created)).toMatchObject({ autoResume: true })
+    expect(ctx.goals.get(root.agent)).toMatchObject({ autoResume: true })
+  })
+
+  it('edits the flag in both directions and treats the empty filler as unchanged', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    let goal = ctx.goals.create(root.agent, { objective: 'toggle me' })
+
+    const armed = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'edit', auto_resume: 'on',
+    }, root.agent)
+    expect(resultGoal(armed)).toMatchObject({ autoResume: true, objective: 'toggle me' })
+    goal = ctx.goals.get(root.agent)!
+
+    const untouched = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'edit', objective: 'renamed', auto_resume: '',
+    }, root.agent)
+    expect(resultGoal(untouched)).toMatchObject({ autoResume: true, objective: 'renamed' })
+    goal = ctx.goals.get(root.agent)!
+
+    const revoked = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'edit', auto_resume: 'off',
+    }, root.agent)
+    expect(resultGoal(revoked)).toMatchObject({ autoResume: false, objective: 'renamed' })
+  })
+
+  it('rejects the auto-resume argument outside an edit', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    const goal = ctx.goals.create(root.agent, { objective: 'not editable here' })
+
+    const paused = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'pause', auto_resume: 'on',
+    }, root.agent)
+    expect(paused.error?.info?.code).toBe('GOAL_TOOL_INVALID_UPDATE')
+  })
+
+  it('refuses a creation opt-in without host-attested human authority', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'plugin', plugin: 'test' })
+
+    const created = await execute(
+      ctx,
+      'create_goal',
+      { objective: 'self-authorized standing goal', auto_resume: true },
+      root.agent,
+    )
+    expect(created.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(ctx.goals.get(root.agent)).toBeUndefined()
+  })
+
+  it('refuses to arm auto-resume from an automatic goal round', async () => {
+    const { ctx, root } = await harness()
+    const humanTurn = openTurn(root, { kind: 'user' })
+    const goal = ctx.goals.create(root.agent, { objective: 'model wants standing authority' })
+    closeTurn(root, humanTurn)
+    openTurn(root, { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 })
+
+    const armed = await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'edit', auto_resume: 'on',
+    }, root.agent)
+    expect(armed.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(ctx.goals.get(root.agent)).toMatchObject({ autoResume: false })
+  })
+
+  it('states the auto-resume semantics in the shared policy section', async () => {
+    const { ctx } = await harness()
+    const section = (await ctx.systemPrompt.assemble()).sections.find(item => item.name === 'tool:goal')
+
+    expect(section?.text).toContain('auto_resume')
+    expect(section?.text).toContain('forked session never continues automatically')
   })
 })

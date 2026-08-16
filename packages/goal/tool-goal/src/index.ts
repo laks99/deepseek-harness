@@ -64,6 +64,7 @@ type GoalToolValue =
       phase: GoalView['phase']
       roundsStarted: number
       maxGoalRounds: number
+      autoResume: boolean
       blockedReason?: { code: string; message: string }
     }
     activation: GoalView['activation']
@@ -93,6 +94,7 @@ const GOAL_VALUE_SCHEMA = {
             phase: { type: 'string', required: true, enum: ['active', 'paused', 'blocked', 'complete'] },
             roundsStarted: { type: 'integer', required: true },
             maxGoalRounds: { type: 'integer', required: true },
+            autoResume: { type: 'boolean', required: true },
             blockedReason: {
               type: 'object',
               additionalProperties: false,
@@ -116,7 +118,9 @@ function guidance(blockedAfter: number): string {
     + 'create a goal for routine single-turn work. Call get_goal before update_goal and copy its '
     + 'exact goal_id and revision. After session resume or fork, an active goal is disarmed: when '
     + 'a human asks to continue or resume in any wording or language, use update_goal action '
-    + 'resume to rearm it. Mark complete only when the objective is actually achieved. Mark '
+    + 'resume to rearm it. The exception is auto_resume, which only a direct human request may set: '
+    + 'an auto_resume goal keeps running by itself after the session is resumed, while a forked '
+    + 'session never continues automatically. Mark complete only when the objective is actually achieved. Mark '
     + `blocked only after the same blocking condition persists for at least ${blockedAfter} `
     + 'consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, '
     + 'or useful remaining work is not blocked.'
@@ -141,6 +145,15 @@ function hasRoundCap(value: number | undefined): value is number {
   return value !== undefined && value !== 0
 }
 
+/**
+ * `update_goal` spells auto-resume as a tri-state enum because `edit` is a
+ * partial replacement: a boolean's strict-schema `false` filler is
+ * indistinguishable from an intentional revocation, so it could silently drop
+ * a human's standing authorization. `create_goal` has no unchanged state and
+ * keeps the plain boolean.
+ */
+const AUTO_RESUME_CHOICES = ['', 'on', 'off'] as const
+
 /** Build the exact compare-and-set ref from model arguments. */
 function goalRef(goalId: string, revision: number): GoalRef {
   if (goalId.length === 0 || goalId !== goalId.trim()
@@ -164,6 +177,7 @@ function goalValue(goal: GoalView | undefined): GoalToolValue {
       phase: goal.phase,
       roundsStarted: goal.roundsStarted,
       maxGoalRounds: goal.maxGoalRounds,
+      autoResume: goal.autoResume,
       ...goal.blockedReason === undefined ? {} : {
         blockedReason: { code: goal.blockedReason.code, message: goal.blockedReason.message },
       },
@@ -217,6 +231,12 @@ export function apply(ctx: Context, config: Config): void {
         type: 'number',
         description: 'Optional positive safe-integer limit on automatic continuation rounds.',
       },
+      auto_resume: {
+        type: 'boolean',
+        description: 'Keep continuing this goal automatically after the session is resumed, without '
+          + 'asking the human again. Set it only when the human asked for work that must survive '
+          + 'restarts; a forked session never continues automatically. Defaults to false.',
+      },
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
@@ -225,6 +245,7 @@ export function apply(ctx: Context, config: Config): void {
       const goal = ctx.goals.create(execution.agent, {
         objective: args.objective,
         ...args.max_goal_rounds === undefined ? {} : { maxGoalRounds: args.max_goal_rounds },
+        ...args.auto_resume === undefined ? {} : { autoResume: args.auto_resume },
       })
       return Promise.resolve(goalValue(goal))
     },
@@ -248,6 +269,13 @@ export function apply(ctx: Context, config: Config): void {
       },
       objective: { type: 'string', description: 'Replacement objective; valid only with action edit.' },
       max_goal_rounds: { type: 'number', description: 'Replacement cap; valid only with action edit.' },
+      auto_resume: {
+        type: 'string',
+        enum: AUTO_RESUME_CHOICES,
+        description: 'Replacement automatic-continuation-after-resume setting; valid only with action '
+          + "edit. 'on' keeps the goal running across session resumes without asking the human again, "
+          + "'off' requires a human resume, and the empty string leaves the current setting unchanged.",
+      },
       blocked_reason: {
         type: 'string',
         description: 'Concrete blocking condition; required only with action blocked.',
@@ -260,6 +288,7 @@ export function apply(ctx: Context, config: Config): void {
       const replacements = {
         ...hasText(args.objective) ? { objective: args.objective } : {},
         ...hasRoundCap(args.max_goal_rounds) ? { maxGoalRounds: args.max_goal_rounds } : {},
+        ...hasText(args.auto_resume) ? { autoResume: args.auto_resume === 'on' } : {},
       }
       if (args.action === 'edit') {
         requireDirectHuman(ctx, execution)
@@ -271,9 +300,11 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (args.action === 'pause' || args.action === 'resume') {
         requireDirectHuman(ctx, execution)
-        if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds) || hasText(args.blocked_reason)) {
+        if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds) || hasText(args.auto_resume)
+          || hasText(args.blocked_reason)) {
           throw new HarnessError(
-            'objective and max_goal_rounds are valid only with action edit; blocked_reason is valid only with action blocked',
+            'objective, max_goal_rounds, and auto_resume are valid only with action edit; '
+            + 'blocked_reason is valid only with action blocked',
             'GOAL_TOOL_INVALID_UPDATE',
           )
         }
@@ -283,9 +314,9 @@ export function apply(ctx: Context, config: Config): void {
         return Promise.resolve(goalValue(goal))
       }
       const authority = completionAuthority(ctx, execution)
-      if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds)) {
+      if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds) || hasText(args.auto_resume)) {
         throw new HarnessError(
-          'objective and max_goal_rounds are valid only with action edit',
+          'objective, max_goal_rounds, and auto_resume are valid only with action edit',
           'GOAL_TOOL_INVALID_UPDATE',
         )
       }

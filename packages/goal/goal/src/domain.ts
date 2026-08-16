@@ -23,7 +23,7 @@ export type GoalOperation =
 /** Full-snapshot goal mutation committed by a durable `goal/change` event. */
 export interface GoalSnapshotChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: Exclude<GoalOperation, 'clear'>
   readonly goal: GoalSnapshot
   readonly roundsStarted: number
@@ -34,7 +34,7 @@ export interface GoalSnapshotChangeMeta {
 /** Tombstone retained when the current goal is cleared. */
 export interface GoalClearChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: 'clear'
   readonly cleared: GoalRef
   readonly clearedAt: number

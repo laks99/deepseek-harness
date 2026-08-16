@@ -150,13 +150,19 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       // Every generated method resolves to the RemoteResult envelope; the
       // business values below are what the assertions pin.
       const rootResult = await client.remote.goals.create(rootAgent.id, { objective: 'root goal' })
+      // The Remote face has no autoResume field, so the generated codec drops
+      // a smuggled one instead of granting standing autonomous continuation.
       const rootEdit = await client.remote.goals.edit(
         rootAgent.id,
         rootResult.value.ref,
-        { objective: 'edited root goal' },
+        { objective: 'edited root goal', autoResume: true },
       )
       const agentContext = client.extend({ builtAgentId: scopedAgent.id })
-      const scopedResult = await agentContext.remote.goals.create({ objective: 'scoped goal', maxGoalRounds: 3 })
+      const scopedResult = await agentContext.remote.goals.create({
+        objective: 'scoped goal',
+        maxGoalRounds: 3,
+        autoResume: true,
+      })
       const result = {
         invalidRejected,
         rootResult: rootResult.value,
@@ -164,6 +170,8 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
         scopedResult: scopedResult.value,
         rootGoal: host.goals.get(rootAgent)?.objective,
         scopedGoal: host.goals.get(scopedAgent)?.objective,
+        rootAutoResume: host.goals.get(rootAgent)?.autoResume,
+        scopedAutoResume: host.goals.get(scopedAgent)?.autoResume,
         rootEvents: rootAgent.session.events.length,
         scopedEvents: scopedAgent.session.events.length,
       }
@@ -186,6 +194,8 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       scopedResult: { ref: { id: string; revision: number } }
       rootGoal: string
       scopedGoal: string
+      rootAutoResume: boolean
+      scopedAutoResume: boolean
       rootEvents: number
       scopedEvents: number
     }
@@ -196,6 +206,9 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       scopedResult: { ref: { revision: 1 } },
       rootGoal: 'edited root goal',
       scopedGoal: 'scoped goal',
+      // Neither wire verb can grant standing autonomous continuation.
+      rootAutoResume: false,
+      scopedAutoResume: false,
       rootEvents: 2,
       scopedEvents: 1,
     })

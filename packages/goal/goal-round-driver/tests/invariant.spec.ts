@@ -13,7 +13,7 @@ import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
 
 const change: GoalSnapshotChangeMeta = {
   kind: 'goal/change',
-  version: 1,
+  version: 2,
   operation: 'create',
   goal: {
     id: GoalId('goal-round-driver-invariant'),
@@ -21,6 +21,7 @@ const change: GoalSnapshotChangeMeta = {
     objective: 'verify every continuation prompt',
     phase: 'active',
     maxGoalRounds: 2,
+    autoResume: false,
   },
   roundsStarted: 0,
   createdAt: 1,

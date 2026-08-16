@@ -24,6 +24,7 @@ function makeGoal(over: Partial<GoalSnapshot> = {}): GoalSnapshot {
     objective: 'Ship the redesign',
     phase: 'active',
     maxGoalRounds: 4,
+    autoResume: false,
     ...over,
   }
 }

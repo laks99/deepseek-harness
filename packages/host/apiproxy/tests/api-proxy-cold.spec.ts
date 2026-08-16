@@ -367,6 +367,50 @@ describe('Remote Agent and Session lookup policy', () => {
     expect(inspect).toHaveBeenCalledOnce()
   })
 
+  it('cold-resumes session metadata as maintenance and every other caller as interactive', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(UserQuestionService)
+    const metadataId = sid('session-resume-maintenance')
+    const defaultId = sid('session-resume-interactive')
+    const metas = [header(metadataId, 1000), header(defaultId, 1001)]
+    ctx.provide('sessionPersistence', {
+      list: () => Promise.resolve(metas),
+      inspect: (id: SessionId) => Promise.resolve({
+        meta: metas.find(meta => meta.id === id),
+        events: [] as SessionEvent[],
+      }),
+      locate: () => undefined,
+    } as never)
+    const intents: (string | undefined)[] = []
+    vi.spyOn(ctx.agents, 'resume').mockImplementation((options) => {
+      intents.push(options.intent)
+      const id = options.resumeSessionId
+      const session = {
+        id,
+        header: metas.find(meta => meta.id === id),
+        events: [],
+      } as unknown as import('@deepseek-ai/dsh-session').Session
+      const agent = { id, session, status: 'idle', ctx } as Agent
+      return Promise.resolve({ agent, dispose: () => Promise.resolve() })
+    })
+    const defaultAgentLookup = ctx.typert.lookups.get('agent')
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+    await vi.waitFor(() => { expect(ctx.typert.lookups.get('agent')).not.toBe(defaultAgentLookup) })
+
+    // Renaming an archived session must not make it start spending model
+    // rounds; the same applies to sessions.models, sessions.selectModel, and
+    // the agent-preset swap, which share this resolver.
+    await api.sessions.rename(request({ sessionId: metadataId, title: 'renamed' }))
+    const agentLookup = ctx.typert.lookups.get('agent')
+    if (agentLookup === undefined) throw new Error('core lookup provider was not mounted')
+    await agentLookup.resolve(defaultId)
+
+    expect(intents).toEqual(['maintenance', 'interactive'])
+  })
+
   it('preserves the subagent ownership fence for cold and live Remote lookups', async () => {
     const ctx = new Context()
     await ctx.plugin(TypertRegistry)

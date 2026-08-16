@@ -16,6 +16,7 @@ import {
   type NormalizeContext,
 } from '@deepseek-ai/dsh-acp-snapshot'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { GOAL_AUTO_RESUME_SESSION, seedAutoResumeGoalSession } from '@deepseek-ai/dsh-goal-session-seed'
 import { workspaceMemoryDir, writeMemoryFile } from '@deepseek-ai/dsh-memory-local'
 import {
   decompressZstdFrame,
@@ -34,6 +35,11 @@ const ptyStreamExpected = join(ptyScenarioDir, 'stream-json.expected.jsonl')
 const ptyConfigPath = fileURLToPath(new URL('../pty.cordis.snapshot.yml', import.meta.url))
 const goalScenarioDir = join(snapshotsDir, 'goal-tools')
 const goalConfigPath = fileURLToPath(new URL('../goal.cordis.snapshot.yml', import.meta.url))
+const goalAutoResumeScenarioDir = join(snapshotsDir, 'goal-auto-resume')
+const goalAutoResumeConfigPath = fileURLToPath(new URL(
+  './fixtures/goal-auto-resume/cordis.yml',
+  import.meta.url,
+))
 const artifactScenarioDir = join(snapshotsDir, 'artifact-tool')
 const artifactConfigPath = fileURLToPath(new URL('../artifact.cordis.snapshot.yml', import.meta.url))
 const memoryScenarioDir = join(snapshotsDir, 'memory-tool')
@@ -758,6 +764,45 @@ describe('headless stream-json snapshots', () => {
     const normalized = normalizeHeadlessStream(result.stdout, runCwd)
     if (refreshing) await writeFile(advancedStreamExpected, normalized)
     expect(normalized).toBe(await readFile(advancedStreamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('continues an auto-resuming goal after the process restarts', async () => {
+    const streamExpected = join(goalAutoResumeScenarioDir, 'stream-json.expected.jsonl')
+    const sessionExpected = join(goalAutoResumeScenarioDir, 'session.expected.jsonl')
+    let runCwd = ''
+    let sessionLog = ''
+    const result = await runLoaderSmoke({
+      label: 'goal auto-resume headless stream-json snapshot',
+      tempDirPrefix: 'headless-snapshot-goal-auto-resume-',
+      binScript,
+      libBinScript: binScript,
+      configPath: goalAutoResumeConfigPath,
+      binArgs: [goalAutoResumeConfigPath, 'Stand by while the goal finishes itself.'],
+      tsconfigPath,
+      prepare: async (cwd) => {
+        runCwd = cwd
+        await seedAutoResumeGoalSession(cwd, true)
+      },
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd)
+        expect(logs).toHaveLength(1)
+        sessionLog = logs[0]?.content ?? ''
+      },
+    })
+
+    expect(result.stderr).toBe('')
+    const context: NormalizeContext = { sessionIds: [GOAL_AUTO_RESUME_SESSION], cwd: runCwd }
+    const session = parseJsonl(scrubRequestHeaders(normalizeSessionLog(sessionLog, context)))
+      .map(record => JSON.stringify(normalizeGoalTimestamps(record)))
+      .join('\n') + '\n'
+    const normalized = normalizeGoalStream(result.stdout, runCwd)
+    if (refreshing) {
+      await mkdir(goalAutoResumeScenarioDir, { recursive: true })
+      await writeFile(streamExpected, normalized)
+      await writeFile(sessionExpected, session)
+    }
+    expect(session).toBe(await readFile(sessionExpected, 'utf8'))
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('replays persisted goal tools through the one-shot app', async () => {

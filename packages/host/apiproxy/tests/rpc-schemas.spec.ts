@@ -35,7 +35,7 @@ import {
 import { hostFrameSchema, muxFrameSchema, askUserQuestionItemSchema } from '../src/api/events.schema.ts'
 import { approvalRequestIdSchema, approvalResponsePayloadSchema } from '../src/api/approvals.schema.ts'
 import { askUserQuestionAnswerSchema, questionResponsePayloadSchema } from '../src/api/questions.schema.ts'
-import { goalEditRequestSchema } from '../src/api/goals.schema.ts'
+import { goalCreateRequestSchema, goalEditRequestSchema } from '../src/api/goals.schema.ts'
 import { subagentPromptRequestSchema } from '../src/api/subagents.schema.ts'
 
 describe('RpcId', () => {
@@ -433,6 +433,17 @@ describe('goals domain schemas', () => {
     expect(goalEditRequestSchema.parse({ sessionId: 's1', ref, objective: 'updated' }).objective).toBe('updated')
     expect(goalEditRequestSchema.parse({ sessionId: 's1', ref, maxGoalRounds: 3 }).maxGoalRounds).toBe(3)
     expect(() => goalEditRequestSchema.parse({ sessionId: 's1', ref })).toThrow()
+  })
+
+  it('drops a smuggled autoResume from both goal mutation payloads', () => {
+    // Standing authorization for unattended continuation requires host-attested
+    // human input, which no RPC caller carries; the payload has no such field,
+    // so a smuggled one never reaches the domain.
+    const ref = { id: 'g1', revision: 1 }
+    expect(goalCreateRequestSchema.parse({ sessionId: 's1', objective: 'wire goal', autoResume: true }))
+      .not.toHaveProperty('autoResume')
+    expect(goalEditRequestSchema.parse({ sessionId: 's1', ref, objective: 'wire edit', autoResume: true }))
+      .not.toHaveProperty('autoResume')
   })
 })
 

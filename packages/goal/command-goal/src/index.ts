@@ -11,7 +11,8 @@ import type { GoalPhase, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
 export const name = 'command-goal'
 export const inject = ['commands', 'goals']
 
-const USAGE = 'Usage: /goal [<objective>|clear|edit <objective>|pause|resume]'
+const HINT = '[<objective>|clear|edit <objective>|pause|resume|auto-resume on|off]'
+const USAGE = `Usage: /goal ${HINT}`
 
 type GoalCommand =
   | { readonly kind: 'show' }
@@ -20,6 +21,8 @@ type GoalCommand =
   | { readonly kind: 'invalid-edit' }
   | { readonly kind: 'pause' }
   | { readonly kind: 'resume' }
+  | { readonly kind: 'auto-resume'; readonly enabled: boolean }
+  | { readonly kind: 'invalid-auto-resume' }
   | { readonly kind: 'clear' }
 
 /** Fail loudly if a locally closed union gains an unhandled member. */
@@ -38,6 +41,11 @@ function parseGoalCommand(rawInput: string): GoalCommand {
   if (control === 'pause') return { kind: 'pause' }
   if (control === 'resume') return { kind: 'resume' }
   if (control === 'edit') return { kind: 'invalid-edit' }
+  if (control === 'auto-resume on') return { kind: 'auto-resume', enabled: true }
+  if (control === 'auto-resume off') return { kind: 'auto-resume', enabled: false }
+  // Anything else starting with the reserved word is a mistyped setting, not
+  // a new objective that happens to begin with it.
+  if (control === 'auto-resume' || /^auto-resume(?=\s)/iu.test(input)) return { kind: 'invalid-auto-resume' }
   if (/^edit(?=\s)/iu.test(input)) return { kind: 'edit', objective: input.slice(4).trim() }
   return { kind: 'create', objective: input }
 }
@@ -56,15 +64,16 @@ function phaseLabel(phase: GoalPhase): string {
 
 /** Commands that are meaningful from one exact live state. */
 function commandHint(goal: GoalView): string {
+  const autoResume = `/goal auto-resume ${goal.autoResume ? 'off' : 'on'}`
   if (goal.phase === 'active') {
     return goal.activation === 'armed'
-      ? '/goal edit <objective>, /goal pause, /goal clear'
-      : '/goal edit <objective>, /goal resume, /goal clear'
+      ? `/goal edit <objective>, /goal pause, ${autoResume}, /goal clear`
+      : `/goal edit <objective>, /goal resume, ${autoResume}, /goal clear`
   }
   switch (goal.phase) {
     case 'paused':
     case 'blocked':
-      return '/goal edit <objective>, /goal resume, /goal clear'
+      return `/goal edit <objective>, /goal resume, ${autoResume}, /goal clear`
     case 'complete':
       return '/goal <objective>, /goal clear'
     /* v8 ignore next 2 -- the active branch and every non-active phase are handled above */
@@ -87,6 +96,7 @@ function renderGoal(title: string, goal: GoalView): CommandResult {
       `Objective: ${goal.objective}`,
       `Rounds: ${goal.roundsStarted}/${goal.maxGoalRounds}`,
       `Activation: ${goal.activation}`,
+      `Auto-resume: ${goal.autoResume ? 'on' : 'off'}`,
       '',
       `Commands: ${commandHint(goal)}`,
     ].join('\n'),
@@ -135,6 +145,17 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
           'Goal updated',
           ctx.goals.edit(invocation.agent, goalRef(current), { objective: command.objective }),
         )
+      case 'invalid-auto-resume':
+        return {
+          kind: 'error',
+          text: `Automatic continuation after a session resume is on or off.\n${USAGE}`,
+        }
+      case 'auto-resume':
+        if (current === undefined) return missingGoal('auto-resume')
+        return renderGoal(
+          command.enabled ? 'Auto-resume enabled' : 'Auto-resume disabled',
+          ctx.goals.edit(invocation.agent, goalRef(current), { autoResume: command.enabled }),
+        )
       case 'pause':
         if (current === undefined) return missingGoal('pause')
         return renderGoal('Goal paused', ctx.goals.pause(invocation.agent, goalRef(current)))
@@ -164,7 +185,7 @@ export function apply(ctx: Context): void {
   ctx.commands.register({
     name: 'goal',
     description: 'set or view the goal for a long-running task',
-    input: { hint: '[<objective>|clear|edit <objective>|pause|resume]' },
+    input: { hint: HINT },
     handler: invocation => executeGoalCommand(ctx, invocation),
   })
 }

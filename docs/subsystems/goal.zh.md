@@ -18,7 +18,9 @@ interface GoalRef {
 }
 ```
 
-持久阶段回答目标发生了什么。进程本地激活状态则另行回答续跑消费方能否开始另一个 Round。
+持久阶段回答目标发生了什么。进程本地激活状态则另行回答续跑消费方能否开始另一个 Round，持久的 `autoResume` 标志则回答人类是否已预先授权在会话恢复后重新启用续跑。只有 `edit` 能替换 `autoResume`；其他所有转换都会保留它，是否据此行动由消费方决定（[`dsh-goal-round-driver`](../../packages/goal/goal-round-driver/README.md#auto-resume)）。驱动器只在 `interactive` resume 时行动：宿主若只为重命名、读取模型目录、切换模型或更换 preset 而恢复会话，会传入 `maintenance` intent，因此附带的元数据操作绝不会开始消耗模型 Round。该 intent 是进程本地的，绝不写入日志，因为它所授权的 Round 本身就是持久事件；而驱动器重新启用续跑的决策会写入日志，每次自动重新启用记录一条 `goal/auto-resumed` 审计事件。
+
+Remote face 不携带这两个 `autoResume` 字段。`RemoteCreateGoalRequest` 与 `RemoteEditGoalRequest` 是 wire 负载类型，因此生成的编解码器会丢弃夹带的值：无人值守续行的长期授权需要宿主背书的人类轮次，而 RPC 调用方没有。
 
 ```ts type-equiv
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -52,6 +54,12 @@ interface GoalSnapshot extends GoalRef {
   readonly blockedReason?: GoalBlockReason
   /** Total admitted goal-round cap. */
   readonly maxGoalRounds: number
+  /**
+   * Standing human authorization for a continuation consumer to re-arm this
+   * goal after a session resume. Only a human-attested create or edit sets it;
+   * it never implies authority on a forked lineage.
+   */
+  readonly autoResume: boolean
 }
 ```
 
@@ -71,13 +79,13 @@ interface GoalView extends GoalSnapshot {
 
 ## 持久变更
 
-每次变更都是持久的 `goal/change` 会话事件，其载荷要么是变更后的完整快照，要么是清除墓碑。严格折叠与持久投影只从这些事件派生生命周期状态；inbox 变更不会影响 goal 状态。
+每次变更都是持久的 `goal/change` 会话事件，其载荷要么是变更后的完整快照，要么是清除墓碑。严格折叠与持久投影只从这些事件派生生命周期状态；inbox 变更不会影响 goal 状态。`version` 是载荷版本，自 `autoResume` 加入快照后为 `2`；回放拒绝版本 `1`。
 
 ```ts type-equiv
 /** Full-snapshot goal mutation committed by a durable `goal/change` event. */
 interface GoalSnapshotChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: Exclude<GoalOperation, 'clear'>
   readonly goal: GoalSnapshot
   readonly roundsStarted: number
@@ -90,7 +98,7 @@ interface GoalSnapshotChangeMeta {
 /** Tombstone retained when the current goal is cleared. */
 interface GoalClearChangeMeta {
   readonly kind: 'goal/change'
-  readonly version: 1
+  readonly version: 2
   readonly operation: 'clear'
   readonly cleared: GoalRef
   readonly clearedAt: number
@@ -116,15 +124,42 @@ interface GoalMessageSource {
 
 ```ts type-equiv
 /** Input whose omitted round cap is resolved by the service configuration. */
-interface CreateGoalRequest {
+interface CreateGoalRequest extends RemoteCreateGoalRequest {
+  /** Standing human authorization to continue after a session resume; omitted means no. */
+  readonly autoResume?: boolean
+}
+```
+
+```ts type-equiv
+/** Fields changed by an edit; at least one must be present. */
+interface EditGoalRequest extends RemoteEditGoalRequest {
+  readonly autoResume?: boolean
+}
+```
+
+Remote face 的负载就是去掉该选择字段的同一批请求，因此生成的 wire 编解码器无法携带它。
+
+```ts type-equiv
+/**
+ * Remote-face create payload. `autoResume` is deliberately absent: granting
+ * standing authorization for unattended continuation requires host-attested
+ * human input in a runtime-root turn, and no RPC caller carries that
+ * attestation. Excluding the field here removes it from the generated wire
+ * codec, so the enforcement is the boundary itself rather than a check a
+ * later verb could forget.
+ */
+interface RemoteCreateGoalRequest {
   readonly objective: string
   readonly maxGoalRounds?: number
 }
 ```
 
 ```ts type-equiv
-/** Fields changed by an edit; at least one must be present. */
-interface EditGoalRequest {
+/**
+ * Remote-face edit payload. `autoResume` is absent for the same reason it is
+ * absent from {@link RemoteCreateGoalRequest}.
+ */
+interface RemoteEditGoalRequest {
   readonly objective?: string
   readonly maxGoalRounds?: number
 }
@@ -180,19 +215,20 @@ disarm(agent: Agent): GoalView | undefined
  * Create and arm a goal. A completed goal may be replaced; every other
  * current phase must be cleared or resumed instead.
  * @param agent - owning live agent.
- * @param request - objective and optional round cap.
+ * @param request - objective, optional round cap, and optional auto-resume opt-in.
  * @returns the created live view.
  */
 create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
- * Edit objective and/or round cap without changing phase.
+ * Edit objective, round cap, and/or the auto-resume opt-in without changing
+ * phase. This is the only operation permitted to replace `autoResume`.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @param request - at least one replacement field.
  * @returns the edited view.
  */
-@Remote('edit') edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
+edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
 
 /**
  * Pause an active goal and disarm automatic continuation.
@@ -242,12 +278,21 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
  * @param request - objective and optional round cap.
  * @returns the created Goal identity.
  */
-@Remote('create') remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult
+@Remote('create') remoteExportCreate(agent: Agent, request: RemoteCreateGoalRequest): CreateGoalResult
+
+/**
+ * Edit one Goal through the remote boundary.
+ * @param agent - exact live Agent resolved from the wire identity.
+ * @param ref - expected current revision.
+ * @param request - replacement objective and/or round cap.
+ * @returns the edited view.
+ */
+@Remote('edit') remoteExportEdit(agent: Agent, ref: GoalRef, request: RemoteEditGoalRequest): GoalView
 ```
 
 Types: [Agent](core.md)
 
-Source: [`packages/goal/goal/src/index.ts:183`](../../packages/goal/goal/src/index.ts)
+Source: [`packages/goal/goal/src/index.ts:188`](../../packages/goal/goal/src/index.ts)
 
 <a id="goal-events"></a>
 

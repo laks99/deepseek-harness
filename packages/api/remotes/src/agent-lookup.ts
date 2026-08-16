@@ -1,7 +1,7 @@
 /** Host BFF policy for resolving Remote Agent and Session identities. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions, AgentSetup, SessionStartIntent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { TypertLookupFailure } from '@deepseek-ai/dsh-typert-protocol'
@@ -114,6 +114,11 @@ export async function inspectApiRemoteSession(
  * Create the Host's shared Agent resolver and configure Agent/Session Typert lookups.
  * Live Agents are reused, ordinary cold sessions resume once per identity, and
  * subagent-owned identities retain the legacy `agent-busy` fence.
+ *
+ * The resolver's optional intent reaches the cold resume it performs. A method
+ * that only reads or edits session metadata passes `maintenance`, so touching
+ * an idle session never starts autonomous work; turn-starting and
+ * human-directed methods keep the `interactive` default.
  * @param ctx - owning Host Context.
  * @param options - defaults and Agent-scope setup used only for cold resume.
  * @returns resolver shared by legacy API Proxy methods and Typert lookups.
@@ -121,7 +126,7 @@ export async function inspectApiRemoteSession(
 export function createApiRemoteAgentResolver(
   ctx: Context,
   options: ApiRemoteAgentOptions,
-): (sessionId: SessionId) => Promise<ApiRemoteAgentResult> {
+): (sessionId: SessionId, intent?: SessionStartIntent) => Promise<ApiRemoteAgentResult> {
   const resumes = new Map<SessionId, Promise<Agent>>()
 
   const fencedLiveAgent = (sessionId: SessionId): ApiRemoteAgentResult | undefined => {
@@ -133,7 +138,13 @@ export function createApiRemoteAgentResolver(
     return { agent: live }
   }
 
-  const agentFor = async (sessionId: SessionId): Promise<ApiRemoteAgentResult> => {
+  // A concurrent caller joins the in-flight resume rather than starting a
+  // second one, so the first caller's intent decides. Metadata callers
+  // therefore only ever narrow what a lifecycle policy may do, never widen it.
+  const agentFor = async (
+    sessionId: SessionId,
+    intent: SessionStartIntent = 'interactive',
+  ): Promise<ApiRemoteAgentResult> => {
     const fenced = fencedLiveAgent(sessionId)
     if (fenced !== undefined) return fenced
     const attached = ctx.sessions.get(sessionId)
@@ -161,6 +172,7 @@ export function createApiRemoteAgentResolver(
           }
           const handle = await ctx.agents.resume({
             resumeSessionId: sessionId,
+            intent,
             ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions() },
             ...setup === undefined ? {} : { setup },
           })

@@ -60,6 +60,14 @@ export type RequestErrorAction = { kind: 'retry' } | undefined
 /** Why a session lifecycle began; seeded creates are `startup`, while persisted loads are `resume`. */
 export type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
+/**
+ * Whether a lifecycle edge carries a human's intent to work in this session,
+ * or is incidental bookkeeping that merely needs a live agent (reading the
+ * model catalog, renaming, swapping a preset). Process-local and never
+ * persisted: it describes the caller, not the session.
+ */
+export type SessionStartIntent = 'interactive' | 'maintenance'
+
 /** Public live-agent handle. */
 export interface Agent {
   /** The single identity shared with {@link session}. */
@@ -211,10 +219,12 @@ declare module '@deepseek-ai/cordis' {
      * driver starts.
      * @param payload.agent - the agent whose session lifecycle began.
      * @param payload.source - why the session started (fresh startup, resume, …).
+     * @param payload.intent - whether a human means to work here, or the caller
+     * only needs a live agent for bookkeeping. Never persisted.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode emit
      */
-    'agent/session-start'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource }): void
+    'agent/session-start'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource; intent: SessionStartIntent }): void
 
     // ---- the machine's extension points ----
     /**

@@ -71,7 +71,7 @@ describe('API Remote Agent resolver races', () => {
     const result = await createApiRemoteAgentResolver(ctx, {})(sessionId)
 
     expect(result).toMatchObject({ agent: { id: sessionId } })
-    expect(resume).toHaveBeenCalledWith({ resumeSessionId: sessionId })
+    expect(resume).toHaveBeenCalledWith({ resumeSessionId: sessionId, intent: 'interactive' })
     await ctx.fiber.dispose()
   })
 

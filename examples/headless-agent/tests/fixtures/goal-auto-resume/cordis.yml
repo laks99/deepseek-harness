@@ -1,0 +1,36 @@
+# Test-only composition: resume a persisted session whose goal carries the
+# human's durable auto-resume opt-in, and let the driver continue it with no
+# further human authorization.
+- id: cli-mock-llm
+  name: '../cli-mock-llm.ts'
+
+# Managed child-process groups for the bash executor (spawn/kill/output plumbing).
+- id: subprocess
+  name: '@deepseek-ai/dsh-subprocess-local'
+
+- id: bash
+  name: '@deepseek-ai/dsh-bash-local'
+
+- id: agent-spine
+  name: '@deepseek-ai/dsh-agent-spine-demo'
+  config:
+    # The resumed session is the only root agent; none is pre-created here.
+    agents: []
+    persona: 'Test the auto-resuming goal domain.'
+    workspaceContext: false
+    goals:
+      driver:
+        allowAutoResume: !!js process.env.DSH_GOAL_ALLOW_AUTO_RESUME !== '0'
+
+- id: persistence
+  name: '@deepseek-ai/dsh-session-persistence-jsonl'
+  config:
+    root: './.sessions'
+    compression: none
+
+- id: checkpoint-policy
+  name: '@deepseek-ai/dsh-session-checkpoint-policy'
+
+# Loaded last so the resume observes a fully composed goal driver.
+- id: resumed-agent
+  name: './resume-goal-agent.ts'
